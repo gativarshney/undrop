@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Undrop: calls that don't drop when the server does</title>
+  <meta name="description" content="Undrop is a small voice-calling system, in development, where a live call is meant to survive the crash of the media server carrying it.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Undrop">
+  <meta property="og:description" content="Calls that don't drop when the server does. A small voice-calling system, in development.">
+  <meta property="og:url" content="https://undrop.vercel.app/">
+  <meta name="theme-color" content="#0f141b">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f141b'/%3E%3Cpath d='M4 16h24' stroke='%23f5b83d' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='6.5' fill='%23f5b83d'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="masthead">
+      <h1 class="wordmark">Undrop</h1>
+      <p class="tagline">Calls that don't drop when the server does.</p>
+    </header>
+
+    <main>
+      <figure class="failover">
+        <svg class="failover-diagram" viewBox="0 0 600 260" role="img" aria-labelledby="failover-title failover-desc">
+          <title id="failover-title">A call moving between servers</title>
+          <desc id="failover-desc">A caller and a callee are joined by a line that runs through one of three servers. That server goes dark and the line moves to another server, on a loop.</desc>
+
+          <g class="routes">
+            <path d="M8 130 C162 130 166 40 300 40 S438 130 592 130"/>
+            <path d="M8 130 H592"/>
+            <path d="M8 130 C162 130 166 220 300 220 S438 130 592 130"/>
+          </g>
+
+          <g class="lines">
+            <path class="line s1" pathLength="1" d="M8 130 C162 130 166 40 300 40 S438 130 592 130"/>
+            <path class="line s2" pathLength="1" d="M8 130 H592"/>
+            <path class="line s3" pathLength="1" d="M8 130 C162 130 166 220 300 220 S438 130 592 130"/>
+          </g>
+
+          <g class="servers">
+            <circle class="halo s1" cx="300" cy="40" r="23"/>
+            <circle class="halo s2" cx="300" cy="130" r="23"/>
+            <circle class="halo s3" cx="300" cy="220" r="23"/>
+            <circle class="server s1" cx="300" cy="40" r="12"/>
+            <circle class="server s2" cx="300" cy="130" r="12"/>
+            <circle class="server s3" cx="300" cy="220" r="12"/>
+          </g>
+
+          <g class="ends">
+            <circle cx="8" cy="130" r="6.5"/>
+            <circle cx="592" cy="130" r="6.5"/>
+          </g>
+        </svg>
+        <div class="failover-ends" aria-hidden="true">
+          <span>Caller</span>
+          <span>Callee</span>
+        </div>
+        <figcaption>The idea: when the server carrying a call goes dark, the call moves to another one.</figcaption>
+      </figure>
+
+      <div class="details">
+        <section class="about" aria-labelledby="about-heading">
+          <h2 id="about-heading">What it is</h2>
+          <p>Undrop is a small voice-calling system built around one idea: a live call should survive the crash of the media server carrying it. The goal is that when that server fails, the call moves to a healthy one and the conversation carries on. It is being built with a C++ media server, WebRTC, Redis, Kafka and Docker.</p>
+        </section>
+
+        <section class="status" aria-labelledby="status-heading">
+          <h2 id="status-heading">Status: in development</h2>
+          <p>Nothing is ready to use yet. The code is being written in the open.</p>
+          <p><a href="https://github.com/gativarshney/undrop">View Undrop on GitHub</a></p>
+        </section>
+      </div>
+    </main>
+
+    <footer class="colophon">
+      <p>Made by Gati Varshney. Released under the MIT license.</p>
+    </footer>
+  </div>
+</body>
+</html>

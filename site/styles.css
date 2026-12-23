@@ -1,0 +1,299 @@
+:root {
+  --ink: #0f141b;
+  --ink-raised: #19202a;
+  --rule: #2b3542;
+  --standby: #6b788b;
+  --mute: #8d99a8;
+  --text: #e6eaf0;
+  --signal: #f5b83d;
+
+  --display: "Bahnschrift", "DIN Alternate", "Avenir Next", "Helvetica Neue", "Segoe UI", Roboto, system-ui, sans-serif;
+  --body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  --cycle: 15s;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--text);
+  font-family: var(--body);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+
+::selection {
+  background: var(--signal);
+  color: var(--ink);
+}
+
+h1,
+h2,
+p,
+figure {
+  margin: 0;
+}
+
+.page {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0 clamp(1.25rem, 5vw, 4rem);
+}
+
+/* Masthead */
+
+.masthead {
+  padding-top: clamp(3rem, 11vh, 7rem);
+}
+
+.wordmark {
+  margin-left: -0.04em;
+  font-family: var(--display);
+  font-size: clamp(4.5rem, 20vw, 16rem);
+  font-weight: 600;
+  font-stretch: 85%;
+  line-height: 0.82;
+  letter-spacing: -0.035em;
+}
+
+.tagline {
+  margin-top: clamp(1.25rem, 3vw, 2.25rem);
+  font-family: var(--display);
+  font-size: clamp(1.25rem, 2.4vw, 1.875rem);
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+/* Failover diagram */
+
+.failover {
+  margin: clamp(3.5rem, 9vw, 7rem) 0;
+}
+
+.failover-diagram {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.routes path {
+  fill: none;
+  stroke: var(--rule);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 7;
+}
+
+.line {
+  fill: none;
+  stroke: var(--signal);
+  stroke-width: 3;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  opacity: 0;
+}
+
+.server {
+  fill: var(--ink);
+  stroke: var(--standby);
+  stroke-width: 2;
+}
+
+.halo {
+  fill: var(--signal);
+  opacity: 0;
+}
+
+.ends circle {
+  fill: var(--text);
+}
+
+/* Still frame, shown when motion is reduced: the first server is dark
+   and the call is running through the second. */
+
+.line.s2 {
+  opacity: 1;
+}
+
+.server.s1 {
+  fill: var(--ink-raised);
+  stroke: var(--rule);
+}
+
+.server.s2 {
+  fill: var(--signal);
+  stroke: var(--signal);
+}
+
+.halo.s2 {
+  opacity: 0.16;
+}
+
+.failover-ends {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 0.25rem;
+  color: var(--mute);
+  font-size: 0.9375rem;
+}
+
+.failover figcaption {
+  max-width: 34rem;
+  margin-top: 1.5rem;
+  color: var(--mute);
+}
+
+/* Each server carries the call for a third of the cycle, goes dark,
+   then comes back as a standby. The offsets start the loop with all
+   three servers up. */
+
+@media (prefers-reduced-motion: no-preference) {
+  .s1 { --at: -3.3s; }
+  .s2 { --at: -13.3s; }
+  .s3 { --at: -8.3s; }
+
+  .line {
+    animation: carry-line var(--cycle) linear var(--at) infinite;
+  }
+
+  .server {
+    animation: carry-server var(--cycle) linear var(--at) infinite;
+  }
+
+  .halo {
+    animation: carry-halo var(--cycle) linear var(--at) infinite;
+  }
+}
+
+@keyframes carry-line {
+  0%,
+  1% {
+    opacity: 1;
+    stroke-dashoffset: 1;
+    animation-timing-function: ease-out;
+  }
+  5%,
+  33.3% {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+  35.3% {
+    opacity: 0;
+    stroke-dashoffset: 0;
+  }
+  35.4%,
+  100% {
+    opacity: 0;
+    stroke-dashoffset: 1;
+  }
+}
+
+@keyframes carry-server {
+  0%,
+  2% {
+    fill: var(--ink);
+    stroke: var(--standby);
+  }
+  4.5%,
+  33.3% {
+    fill: var(--signal);
+    stroke: var(--signal);
+  }
+  34.6%,
+  50% {
+    fill: var(--ink-raised);
+    stroke: var(--rule);
+  }
+  55%,
+  100% {
+    fill: var(--ink);
+    stroke: var(--standby);
+  }
+}
+
+@keyframes carry-halo {
+  0%,
+  2.5% {
+    opacity: 0;
+  }
+  6%,
+  33.3% {
+    opacity: 0.16;
+  }
+  34.6%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Details */
+
+.details {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: clamp(2.5rem, 7vw, 6rem);
+}
+
+.details h2 {
+  margin-bottom: 0.75rem;
+  font-family: var(--display);
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.details p {
+  max-width: 38rem;
+  color: var(--mute);
+}
+
+.about p {
+  color: var(--text);
+}
+
+.status p + p {
+  margin-top: 1rem;
+}
+
+a {
+  color: var(--signal);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+a:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+/* Colophon */
+
+.colophon {
+  margin-top: clamp(4rem, 10vw, 8rem);
+  padding: 1.75rem 0 2.5rem;
+  border-top: 1px solid var(--rule);
+  color: var(--mute);
+  font-size: 0.9375rem;
+}
+
+@media (max-width: 46rem) {
+  .details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
