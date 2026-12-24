@@ -251,7 +251,19 @@ void MediaServer::leave(const std::string &roomId, const std::string &peerId) {
 	peer->connection->close();
 }
 
-void MediaServer::clear() {
+json MediaServer::hello() {
+	json peers = json::array();
+	{
+		std::lock_guard<std::mutex> lock(mMutex);
+		for (const auto &entry : mRooms) {
+			for (const std::string &peerId : entry.second->peerIds())
+				peers.push_back({{"room", entry.first}, {"peer", peerId}});
+		}
+	}
+	return {{"type", "hello"}, {"node", mConfig.nodeId}, {"peers", peers}};
+}
+
+std::size_t MediaServer::clear() {
 	std::vector<std::shared_ptr<Peer>> peers;
 	{
 		std::lock_guard<std::mutex> lock(mMutex);
@@ -267,6 +279,7 @@ void MediaServer::clear() {
 
 	for (auto &peer : peers)
 		peer->connection->close();
+	return peers.size();
 }
 
 std::shared_ptr<Peer> MediaServer::findPeer(const std::string &roomId, const std::string &peerId) {

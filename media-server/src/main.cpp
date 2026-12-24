@@ -6,6 +6,7 @@
 #include <rtc/rtc.hpp>
 
 #include <csignal>
+#include <ctime>
 #include <cstdlib>
 #include <exception>
 #include <string>
@@ -14,7 +15,7 @@
 
 int main() {
 	// Block the stop signals before any thread exists. Every thread created
-	// later inherits this, so only sigwait() below ever receives them.
+	// later inherits this, so only the wait below ever receives them.
 	sigset_t stopSignals;
 	sigemptyset(&stopSignals);
 	sigaddset(&stopSignals, SIGINT);
@@ -28,11 +29,11 @@ int main() {
 
 		// The link is created first and destroyed last: the media server's
 		// callbacks send through it.
-		ControlLink link(config.controlPort, config.nodeId);
+		ControlLink link(config.controlPort);
 		MediaServer server(config, [&link](const nlohmann::json &message) { link.send(message); });
 
 		link.start([&server](const nlohmann::json &message) { server.handle(message); },
-		           [&server]() { server.clear(); });
+		           [&server]() { return server.hello(); });
 
 		std::string ips;
 		for (const std::string &ip : config.advertisedIps)
@@ -40,8 +41,16 @@ int main() {
 		logInfo("media server started: control tcp/" + std::to_string(config.controlPort) +
 		        ", media udp/" + std::to_string(config.mediaPort) + ", advertised ips [" + ips + "]");
 
-		int signal = 0;
-		sigwait(&stopSignals, &signal);
+		// The main thread wakes once a second until a stop signal arrives.
+		// Its one job in between: if no coordinator has been connected for
+		// the grace time, drop the calls. Without a coordinator nobody will
+		// ever say that a call has ended, and it would run for ever.
+		const timespec oneSecond{1, 0};
+		while (sigtimedwait(&stopSignals, nullptr, &oneSecond) < 0) {
+			if (link.unattendedFor().count() >= config.controlGraceSeconds && server.clear() > 0)
+				logInfo("no coordinator for " + std::to_string(config.controlGraceSeconds) +
+				        " seconds, calls dropped");
+		}
 		logInfo("stopping");
 
 		link.stop();

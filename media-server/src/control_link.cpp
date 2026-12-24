@@ -8,12 +8,11 @@
 
 using nlohmann::json;
 
-ControlLink::ControlLink(uint16_t port, std::string nodeId)
-    : mPort(port), mNodeId(std::move(nodeId)) {}
+ControlLink::ControlLink(uint16_t port) : mPort(port) {}
 
-void ControlLink::start(MessageHandler onMessage, DisconnectHandler onDisconnect) {
+void ControlLink::start(MessageHandler onMessage, HelloMaker makeHello) {
 	mOnMessage = std::move(onMessage);
-	mOnDisconnect = std::move(onDisconnect);
+	mMakeHello = std::move(makeHello);
 
 	rtc::WebSocketServer::Configuration config;
 	config.port = mPort;
@@ -42,9 +41,8 @@ void ControlLink::accept(std::shared_ptr<rtc::WebSocket> client) {
 	}
 
 	if (previous) {
-		logInfo("a new signaling connection replaces the old one");
+		logInfo("a new coordinator connection replaces the old one");
 		previous->close();
-		mOnDisconnect();
 	}
 
 	// The callbacks hold the socket weakly. A strong pointer here would make
@@ -52,18 +50,18 @@ void ControlLink::accept(std::shared_ptr<rtc::WebSocket> client) {
 	std::weak_ptr<rtc::WebSocket> weak = client;
 
 	client->onOpen([this, weak]() {
-		logInfo("signaling connected");
+		logInfo("coordinator connected");
 		if (auto socket = weak.lock())
-			socket->send(json{{"type", "hello"}, {"node", mNodeId}}.dump());
+			socket->send(mMakeHello().dump());
 	});
 
 	client->onMessage([this, weak](rtc::message_variant data) {
 		if (!std::holds_alternative<std::string>(data))
 			return; // the protocol is text only
 
-		// A connection that has been replaced has no say any more. Its calls
-		// were already dropped, and a late "join" from it would create a peer
-		// that the new connection knows nothing about.
+		// A connection that has been replaced has no say any more. A late
+		// "join" from it would create a peer the new connection was never
+		// told about in its hello.
 		{
 			std::lock_guard<std::mutex> lock(mMutex);
 			if (mClient != weak.lock())
@@ -79,17 +77,11 @@ void ControlLink::accept(std::shared_ptr<rtc::WebSocket> client) {
 	});
 
 	client->onClosed([this, weak]() {
-		bool wasCurrent = false;
-		{
-			std::lock_guard<std::mutex> lock(mMutex);
-			if (mClient && mClient == weak.lock()) {
-				mClient.reset();
-				wasCurrent = true;
-			}
-		}
-		if (wasCurrent) {
-			logInfo("signaling disconnected");
-			mOnDisconnect();
+		std::lock_guard<std::mutex> lock(mMutex);
+		if (mClient && mClient == weak.lock()) {
+			mClient.reset();
+			mAloneSince = std::chrono::steady_clock::now();
+			logInfo("coordinator disconnected, calls keep running");
 		}
 	});
 }
@@ -109,4 +101,12 @@ void ControlLink::send(const json &message) {
 	} catch (const std::exception &e) {
 		logError(std::string("could not send a control message: ") + e.what());
 	}
+}
+
+std::chrono::seconds ControlLink::unattendedFor() {
+	std::lock_guard<std::mutex> lock(mMutex);
+	if (mClient)
+		return std::chrono::seconds(0);
+	return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() -
+	                                                        mAloneSince);
 }

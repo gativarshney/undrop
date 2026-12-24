@@ -43,6 +43,14 @@ std::shared_ptr<Peer> Room::find(const std::string &peerId) const {
 	return nullptr;
 }
 
+std::vector<std::string> Room::peerIds() const {
+	std::lock_guard<std::mutex> lock(mMutex);
+	std::vector<std::string> ids;
+	for (const auto &peer : mPeers)
+		ids.push_back(peer->id);
+	return ids;
+}
+
 std::vector<std::shared_ptr<Peer>> Room::removeAll() {
 	std::lock_guard<std::mutex> lock(mMutex);
 	return std::exchange(mPeers, {});

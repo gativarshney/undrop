@@ -42,6 +42,7 @@ public:
 	std::shared_ptr<Peer> remove(const std::string &peerId);
 
 	std::shared_ptr<Peer> find(const std::string &peerId) const;
+	std::vector<std::string> peerIds() const;
 	std::vector<std::shared_ptr<Peer>> removeAll();
 	bool empty() const;
 
