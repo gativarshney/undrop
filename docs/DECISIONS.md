@@ -1307,6 +1307,19 @@ Replaced by "The page looks like a telephone exchange".
   version would need a second set of choices for every state, and it was
   not worth the extra code now.
 
+### 2026-12-24: Silence counts only while the other person is there
+
+- **Chosen:** the browser switches to the standby because of silence, and
+  measures a silence, only while another person is in the room.
+- **Rejected:** hiding the wrong line on the page and leaving the switch.
+- **Why:** when the other person left, both connections went silent a few
+  milliseconds apart. On the real system the page took that for a failed
+  server in 1 of 12 leaves. A server killed 1.5 seconds after the other
+  person left was shown as a silence of 1619 and 1562 ms, which nobody
+  heard. After the change both were gone in 12 leaves. The tests and the
+  measurements always have two people in the room when a server fails, so
+  their cases do not change.
+
 ### 2026-12-24: The page looks like a telephone exchange
 
 - **Chosen:** telephone yellow, black and white, in one wide typeface,

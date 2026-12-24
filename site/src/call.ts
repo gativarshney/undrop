@@ -370,7 +370,11 @@ export class Call {
     const steady = (leg: Leg): boolean =>
       leg.steadySince !== null && leg.latest.readAt - leg.steadySince >= SILENT_MS;
 
-    if (primary && standby && this.playing === primary && !fresh(primary) && steady(standby)) {
+    // With nobody else in the room silence is normal. It says nothing about
+    // the primary.
+    const expectAudio = this.othersInRoom > 0;
+
+    if (primary && standby && expectAudio && this.playing === primary && !fresh(primary) && steady(standby)) {
       // The primary is silent and the standby has audio. `silentSince` is
       // null if the primary never delivered anything.
       this.moving = { from: primary.node, silentSince: primary.latest.newestAt, noticedAt: Date.now(), how: "standby" };
@@ -401,7 +405,9 @@ export class Call {
 
     let gapMs: number | null = null;
     let noticedMs: number | null = null;
-    if (audioIsThere && moving.silentSince !== null) {
+    // Without another person there was no audio to interrupt, and the time
+    // since the last packet is only the time since they left.
+    if (audioIsThere && moving.silentSince !== null && this.othersInRoom > 0) {
       // On a standby, audio was arriving all along, so the silence ended
       // the moment we started to play it. On a new connection it ended
       // when its first packet came in. The counters are read a little
