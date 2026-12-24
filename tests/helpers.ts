@@ -109,6 +109,12 @@ export async function falseAlarmsOf(page: Page): Promise<number> {
   return page.evaluate(() => (window as any).undrop.falseAlarms());
 }
 
+// Waits until the page plays the audio of this media server. With a standby
+// a page has two connections, and only one of them is heard.
+export async function expectPlaying(page: Page, node: string): Promise<void> {
+  await expect.poll(() => page.evaluate(() => (window as any).undrop.playing())).toBe(node);
+}
+
 // Presses the page's crash button until the coordinator agrees. It refuses
 // while that media server has only just started.
 export async function pressCrash(page: Page, node: string): Promise<void> {

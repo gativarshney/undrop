@@ -154,9 +154,9 @@ Every message except `hello`, `heartbeat` and `crash` names a `room` and a
   `join` for every peer. If Redis cannot be written, the room goes on
   without a standby. A failed standby never interrupts the call.
 - **A browser may switch to its standby before it is told.** The audio
-  arrives over both connections. If the primary's goes silent and the
-  standby's does not, the browser plays the standby's. That changes
-  nothing for anyone else. The room has a new primary only when the
+  arrives over both connections. If the primary's has been silent for
+  100 ms and the standby's has not stopped in that time, the browser
+  plays the standby's. That changes nothing for anyone else. The room has a new primary only when the
   coordinator says `moved`.
 - Offers and candidates from a media server that is neither primary nor
   standby of the room are dropped by the coordinator, and so are answers

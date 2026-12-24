@@ -551,8 +551,21 @@ would be worse than waiting.
 
 The browser does not have to wait for it. `Call.watch()` reads the
 counters of both connections 50 times a second. If no packet has arrived
-over the primary for 100 ms, and packets are still arriving over the
-standby, it plays the standby. Nobody is asked.
+over the primary for 100 ms, and packets kept arriving over the standby
+for all of that time, it plays the standby. Nobody is asked.
+
+"For all of that time" matters. The first version of this rule said
+"packets are arriving over the standby", and one packet was enough. That
+was a bug. When the second person joins, their first packet reaches the
+two connections a few milliseconds apart. If the standby's came first,
+the page saw "primary silent, standby has audio" and played the standby,
+for the rest of the call, without knowing it. Nobody heard a difference,
+because both carry the same audio. But from then on a frozen standby
+would have meant real silence, and a failed primary was not counted as a
+move. The measurement found it: one trial waited for a move that the page
+never reported. Now each connection remembers since when its audio has
+been coming without a break (`Leg.steadySince`), and the standby is only
+played once that is at least as long as the primary's silence.
 
 Why is that safe, when the coordinator must be so careful? Because the
 browser's switch changes nothing for anybody else, and it can be undone.

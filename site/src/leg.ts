@@ -30,6 +30,8 @@ export class Leg {
   // The counters as they were when the call last looked. The call refreshes
   // this many times a second.
   latest: Arrival = { packets: 0, newestAt: null, readAt: 0 };
+  // Since when audio has been coming in without a break. Null while silent.
+  steadySince: number | null = null;
 
   // Candidates can arrive before the offer has been applied. They wait here.
   private waitingCandidates: RTCIceCandidateInit[] = [];

@@ -5,6 +5,7 @@ import {
   expectAllServersUp,
   expectAudioFlowing,
   expectConnected,
+  expectPlaying,
   movesOf,
   openAndJoin,
   pressCrash,
@@ -43,6 +44,9 @@ test("a call has a ready standby on a second media server", async ({ browser }) 
   await expect(alice.locator('#server-list [data-node="media-2"] dd')).toHaveText("Standing by for your call");
 
   await Promise.all([expectAudioFlowing(alice, "alice", 5), expectAudioFlowing(bob, "bob", 5)]);
+  // Both connections carry the same audio. The one that is heard must be
+  // the primary's, also when the standby's first packet came in first.
+  for (const page of [alice, bob]) await expectPlaying(page, "media-1");
   expect(await movesOf(alice)).toEqual([]);
 });
 
@@ -69,6 +73,7 @@ test("when the primary crashes the standby takes over, and sound arrives in ever
 
   for (const [name, page] of [["alice", alice], ["bob", bob]] as const) {
     await expect(page.locator("#node")).toHaveText("media-2");
+    await expectPlaying(page, "media-2");
     await expect(page.locator("#stat-how")).toHaveText("switched to the standby");
     const moves = await movesOf(page);
     expect(moves.length, `${name} was moved exactly once`).toBe(1);
@@ -99,6 +104,7 @@ test("when the primary freezes, the browser switches before the coordinator can 
   await expectConnected(bob);
   await expect(alice.locator("#standby")).toHaveText("media-2, ready");
   await expect(bob.locator("#standby")).toHaveText("media-2, ready");
+  for (const page of [alice, bob]) await expectPlaying(page, "media-1");
 
   const listening = Promise.all([
     expectAudioFlowing(alice, "alice across the freeze", 10),
@@ -110,6 +116,7 @@ test("when the primary freezes, the browser switches before the coordinator can 
 
   for (const [name, page] of [["alice", alice], ["bob", bob]] as const) {
     await expect(page.locator("#node")).toHaveText("media-2");
+    await expectPlaying(page, "media-2");
     const moves = await movesOf(page);
     expect(moves.length, `${name} was moved exactly once`).toBe(1);
     expect(moves[0]).toMatchObject({ from: "media-1", to: "media-2", how: "standby" });
@@ -133,6 +140,7 @@ test("when the standby fails, the call is not disturbed and gets a new standby",
   await expectConnected(alice);
   await expectConnected(bob);
   await expect(alice.locator("#standby")).toHaveText("media-2, ready");
+  for (const page of [alice, bob]) await expectPlaying(page, "media-1");
 
   const listening = Promise.all([
     expectAudioFlowing(alice, "alice while the standby dies", 8),
@@ -145,6 +153,7 @@ test("when the standby fails, the call is not disturbed and gets a new standby",
   for (const page of [alice, bob]) {
     await expect(page.locator("#node")).toHaveText("media-1");
     await expect(page.locator("#standby")).toHaveText("media-3, ready");
+    await expectPlaying(page, "media-1");
     expect(await movesOf(page)).toEqual([]);
   }
   expect((await systemState(room))?.room).toEqual({ name: room, node: "media-1", standby: "media-3", people: 2 });

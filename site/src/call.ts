@@ -330,17 +330,26 @@ export class Call {
     // are only needed while it is being moved.
     if (this.legs.size < 2 && !this.moving) return;
 
-    for (const leg of this.legs.values()) leg.latest = await leg.arrival();
     // Judged at the moment the count was made, not now, because the count
     // can be a little old.
     const fresh = (leg: Leg): boolean =>
       leg.latest.newestAt !== null && leg.latest.readAt - leg.latest.newestAt < SILENT_MS;
+    for (const leg of this.legs.values()) {
+      leg.latest = await leg.arrival();
+      if (!fresh(leg)) leg.steadySince = null;
+      else leg.steadySince ??= leg.latest.readAt;
+    }
+    // One packet on the standby is not enough to leave the primary. When
+    // the other person joins, their first packet reaches the two
+    // connections a few milliseconds apart, and the standby can be first.
+    // The standby must have had audio for as long as the primary had none.
+    const steady = (leg: Leg): boolean =>
+      leg.steadySince !== null && leg.latest.readAt - leg.steadySince >= SILENT_MS;
 
-    if (primary && standby && this.playing === primary && !fresh(primary) && fresh(standby)) {
-      // The primary has gone silent and the standby has audio.
-      if (primary.latest.newestAt !== null) {
-        this.moving = { from: primary.node, silentSince: primary.latest.newestAt, noticedAt: Date.now(), how: "standby" };
-      }
+    if (primary && standby && this.playing === primary && !fresh(primary) && steady(standby)) {
+      // The primary is silent and the standby has audio. `silentSince` is
+      // null if the primary never delivered anything.
+      this.moving = { from: primary.node, silentSince: primary.latest.newestAt, noticedAt: Date.now(), how: "standby" };
       this.play(standby);
     } else if (primary && this.moving?.from === primary.node && fresh(primary)) {
       // False alarm: the primary has audio again. No move happened.

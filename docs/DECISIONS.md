@@ -1051,3 +1051,28 @@ was rejected, and why. Newest entries are at the bottom of each section.
   machine and drowns in the noise of Docker Desktop. A number that mostly
   measures noise would look like a result and not be one. It is listed as
   not measured.
+
+### 2026-12-24: The standby is played only after it has had audio for as long as the primary had none
+
+- **Chosen:** every connection remembers since when its audio has been
+  arriving without a break. The browser leaves the primary only when the
+  primary has been silent for 100 ms and the standby has had unbroken
+  audio for at least those 100 ms. Every such switch is noted as a move
+  under way, also when the primary has not delivered a single packet yet.
+  The tests now check which connection a page plays, before and after
+  every failure.
+- **Rejected:** the first rule, "the primary is silent and the standby's
+  newest packet is fresh". Also rejected: never judging a primary that has
+  not delivered anything yet.
+- **Why:** with the first rule one packet was enough. When the second
+  person joins, their first packet reaches the two connections a few
+  milliseconds apart. If the standby's was first, the page played the
+  standby from then on and did not know it: no move was noted, because
+  the primary had no "last packet" to date the silence from. Nobody could
+  hear it, since both connections carry the same audio. But a standby
+  that froze later would have silenced the call until the coordinator
+  replaced it, and a primary that failed was not counted as a move. The
+  measurement found it: a trial waited for a move that one page never
+  reported. The second rejected rule would hide the same case in another
+  way, and would leave a person in silence whose primary connection never
+  comes up while the standby works.

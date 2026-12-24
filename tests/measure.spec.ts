@@ -5,6 +5,7 @@ import {
   crashServerOf,
   expectAllServersUp,
   expectConnected,
+  expectPlaying,
   falseAlarmsOf,
   movesOf,
   openAndJoin,
@@ -78,6 +79,8 @@ async function measure(browser: Browser, mode: Mode, kind: Kind) {
     if (mode === "warm") await Promise.all([standbyReady(alice), standbyReady(bob)]);
     await Promise.all([settle(alice), settle(bob)]);
     const carrying = (await systemState(room))!.room!.node;
+    // A trial only counts if the failure hits the connection being heard.
+    for (const page of [alice, bob]) await expectPlaying(page, carrying);
 
     if (kind === "crash") await crashServerOf(room);
     else await pause(carrying);

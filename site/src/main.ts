@@ -18,6 +18,8 @@ declare global {
       connections(): RTCPeerConnection[];
       moves(): readonly Move[];
       falseAlarms(): number;
+      // The media server whose audio is being played, or null.
+      playing(): string | null;
     };
   }
 }
@@ -215,6 +217,7 @@ function startLive(backend: string): void {
     connections: () => call.connections(),
     moves: () => call.moves(),
     falseAlarms: () => call.falseAlarms(),
+    playing: () => heard,
   };
   setInCall(false);
   serverMap.start();
