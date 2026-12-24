@@ -37,3 +37,137 @@ was rejected, and why. Newest entries are at the bottom of each section.
 - **Why:** the files are copied into Linux containers. On Windows, git can
   check files out with CRLF line endings, and a config file or script with
   CRLF can fail inside a container in ways that are hard to spot.
+
+## Media server
+
+### 2026-12-24: libdatachannel v0.25.0, built in its own Docker layer
+
+- **Chosen:** the Dockerfile clones libdatachannel at tag `v0.25.0`, checks
+  that the commit is `af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc`, builds it
+  and installs it. Our CMake project then finds it with `find_package`.
+- **Rejected:** a git submodule, and CMake `FetchContent`.
+- **Why:** the library takes a few minutes to compile. As its own Docker
+  layer it is compiled once and cached, and a change to our code rebuilds in
+  seconds. With `FetchContent` the library would be part of our build and
+  would be recompiled whenever our source layer changes. A submodule would
+  put a second repository inside this one for no gain.
+- **Why the commit check:** a tag can be moved later. A commit hash cannot.
+
+### 2026-12-24: C++17, Debian bookworm, OpenSSL, the library as a shared object
+
+- **Chosen:** `debian:bookworm-slim` for build and run, the library's default
+  build (shared library, OpenSSL, its bundled libjuice, usrsctp and libsrtp).
+  The final image has no compiler and runs as user `nobody`.
+- **Rejected:** Alpine (musl libc is one more thing that can differ), static
+  linking, and the library's other TLS and ICE back ends.
+- **Why:** the defaults are what the library's own tests use.
+
+### 2026-12-24: The media server makes the SDP offer, the browser answers
+
+- **Chosen:** on "join" the server creates the connection and the offer.
+- **Rejected:** the browser makes the offer.
+- **Why:** the one who offers picks the numbers. The server offers Opus as
+  payload type 111 and no RTP header extensions to every browser, so both
+  sides of a call use the same payload type and a packet can be forwarded
+  without touching it. It also matches how the library's own SFU example
+  works.
+
+### 2026-12-24: One audio track per browser, used in both directions
+
+- **Chosen:** each browser's connection has a single `sendrecv` audio line.
+- **Rejected:** one line for sending and another for receiving.
+- **Why:** one line is the smallest possible SDP, and nothing has to be
+  renegotiated when the other person joins or leaves. The connection simply
+  starts or stops getting packets.
+
+### 2026-12-24: One fixed UDP port (40000) for all calls
+
+- **Chosen:** `portRangeBegin = portRangeEnd = 40000` with
+  `enableIceUdpMux = true`. All connections share the port. The library sorts
+  incoming packets by the ICE username in them.
+- **Rejected:** a range of ports, one per connection.
+- **Why:** Docker has to publish the port before any call exists, so the
+  number must be known in advance. One port is also one firewall rule.
+
+### 2026-12-24: Extra candidates are added for the advertised addresses
+
+- **Chosen:** the media server sends its real ICE candidates (the
+  container's own IP) and adds one more candidate for every address in
+  `ADVERTISED_IPS`, by default `127.0.0.1`, all with port 40000.
+- **Rejected:** (1) rewriting candidates in the signaling server, (2)
+  replacing the real candidate instead of adding to it, (3) advertising a
+  host name such as the compose service name.
+- **Why:** two kinds of browser must work. A browser on Windows can only
+  reach the port that Docker publishes on `127.0.0.1`. The test browser runs
+  in a container and reaches the media server at its container IP. Sending
+  both candidates lets ICE try both and keep the one that answers, so both
+  cases work at the same time with no setting to change. The address belongs
+  to the media server's own configuration because later there will be several
+  media servers, each with its own address. An ICE candidate carries an IP
+  address, so a host name was not used.
+
+### 2026-12-24: Forwarded RTP gets a new SSRC, sequence number and timestamp
+
+- **Chosen:** `RtpRewriter` rewrites three header fields of every forwarded
+  packet so that each browser receives one stream with one SSRC and numbers
+  that never jump. The audio itself (the Opus payload) is not touched.
+- **Rejected:** (1) forwarding packets unchanged, (2) rewriting only the
+  SSRC, as the library's example does.
+- **Why:** each browser is told in the offer to expect one SSRC. The sending
+  browser picks its own SSRC and random starting numbers. When a person
+  leaves and another joins, the numbering starts somewhere else. If the new
+  sequence number is lower than the last one sent, SRTP sees a replayed
+  packet and refuses to encrypt it: libdatachannel's `sendMedia` throws on
+  that error. Renumbering removes the problem. There is a unit test for it
+  in `media-server/tests/rtp_rewriter_test.cpp`.
+
+### 2026-12-24: RTCP is handled per hop and is not forwarded
+
+- **Chosen:** the library's `RtcpReceivingSession` sits on every track. When
+  a browser sends an RTCP sender report, the server answers it with a
+  receiver report. Receiver reports from the listening browser are read and
+  dropped. Sender reports are not forwarded to the listener.
+- **Rejected:** forwarding RTCP from end to end with rewritten SSRCs and
+  timestamps.
+- **Why:** it is the smallest thing that keeps each browser's statistics
+  working for its own hop, and an audio call needs no more to play.
+- **Cost:** the listening browser gets no sender reports, so its
+  `remote-outbound-rtp` statistics are missing. The server does nothing with
+  loss reports. This should be looked at again when recovery is measured.
+
+### 2026-12-24: The media server is told who is in a call, it never decides
+
+- **Chosen:** peers are added on "join" and removed on "leave". If a
+  browser's connection fails, the server reports the state and keeps the peer
+  until it is told to remove it. If the control link itself is lost, the
+  server drops every call.
+- **Rejected:** the media server removing peers by itself after a timeout.
+- **Why:** there must be one place that knows who is in a call. Today that
+  is signaling, later the coordinator. Two places deciding would disagree.
+
+### 2026-12-24: The control link is a WebSocket with JSON, and signaling dials it
+
+- **Chosen:** the media server listens on TCP 9000 with the WebSocket server
+  that libdatachannel already contains. Signaling connects to it. Messages
+  are JSON text, described in `docs/PROTOCOL.md`. JSON is parsed with
+  nlohmann/json from the Debian package.
+- **Rejected:** the media server dialing signaling, gRPC, plain HTTP, and a
+  hand-made TCP format.
+- **Why:** no extra library is needed, the messages can be read by eye in
+  the logs, and retrying a connection is easier to write in TypeScript than
+  in C++. A coordinator will later keep a list of media server addresses and
+  dial each one the same way. Port 9000 is not published outside Docker.
+
+### 2026-12-24: Locking and object lifetime rules in the media server
+
+- **Chosen:** one mutex guards the map of rooms and each room has its own
+  mutex. The packet path takes only the room's mutex, and only long enough to
+  renumber the packet and pick the target. Encrypting and sending happen
+  outside any lock. Library callbacks capture room and peer IDs as strings,
+  never a pointer to a `Peer`. Connections are closed and destroyed on the
+  control thread, never inside their own callbacks.
+- **Rejected:** one big lock around everything.
+- **Why:** packets arrive on the library's threads while joins and leaves
+  arrive on another. A big lock would make every packet wait for every other
+  packet, and holding a lock while calling into the library invites
+  deadlocks.
