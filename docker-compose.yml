@@ -38,8 +38,9 @@ services:
       timeout: 3s
       retries: 30
 
-  client:
-    build: ./client
+  # The web page. The same files are also published at undrop.vercel.app.
+  web:
+    build: ./site
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
@@ -60,9 +61,9 @@ services:
     # Share the web server's network, so the test browser opens the page at
     # http://localhost:8080 exactly as a person does. A browser only allows
     # the microphone on https or on localhost.
-    network_mode: "service:client"
+    network_mode: "service:web"
     environment:
       BASE_URL: http://localhost:8080
     depends_on:
-      client:
+      web:
         condition: service_healthy

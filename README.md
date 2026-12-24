@@ -37,10 +37,9 @@ about speed or recovery time has been measured.
 |---|---|
 | `media-server/` | The media server. C++17, built on libdatachannel. Receives each person's audio packets and forwards them to the other person. |
 | `signaling/` | The signaling server. TypeScript on Node. Carries the setup messages between a browser and the media server. |
-| `client/` | The web page. Plain TypeScript and HTML. Join, leave, mute, and live audio numbers. |
 | `tests/` | The automated test. Two real browsers join a room and must hear each other. |
 | `docs/` | Explanations: how a call is set up, the message formats, the decisions, and how to look at the packets. |
-| `site/` | The public landing page at https://undrop.vercel.app. |
+| `site/` | The web page. Plain TypeScript and HTML. It explains the project and it is the page calls are made from: join, leave, mute, and live audio numbers. Docker serves it at `http://localhost:8080`, and the same files are published at https://undrop.vercel.app. |
 
 ## How to run
 
@@ -120,6 +119,21 @@ docker compose --profile test down -v
 docker compose up -d --build --wait
 docker compose run --rm tests
 ```
+
+## One page, two places
+
+The page in `site/` runs in two places:
+
+- **On your computer**, served by Docker at `http://localhost:8080`. Here it
+  is connected to the system running next to it, and the call controls are
+  real.
+- **On the public site**, https://undrop.vercel.app. There is no public
+  Undrop server yet, so that copy shows a simulation, marked as a simulation,
+  and the test results.
+
+Which backend a copy talks to is set in `site/static/config.js`. To try the
+public page against the system on your own computer, add
+`?backend=ws://localhost:8080/ws` to its address.
 
 ## Documentation
 

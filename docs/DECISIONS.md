@@ -435,3 +435,59 @@ was rejected, and why. Newest entries are at the bottom of each section.
   it receives. On Windows with Docker Desktop the name did resolve, and ICE
   ended up on a direct path. In both cases the call formed.
 - **Why:** ICE only needs one side to be able to reach the other.
+
+## One web page for the whole product
+
+### 2026-12-24: The site and the call page are the same page
+
+- **Chosen:** the call page moved from `client/` into `site/`. There is one
+  page. It explains the project and it is the page calls are made from.
+  Docker serves it at `http://localhost:8080`, and the same files are
+  published at https://undrop.vercel.app.
+- **Rejected:** keeping a landing page and a separate call page.
+- **Why:** a visitor should be able to use the product on the site, not only
+  read about it. With one page there is one copy of the call code, and what
+  the public sees can never drift away from what is tested.
+
+### 2026-12-24: The backend address comes from one small file
+
+- **Chosen:** `site/static/config.js` sets `window.UNDROP_BACKEND`. Empty
+  means "no backend". `"same-origin"` means the page was served next to a
+  backend. A `wss://` address means a public backend. The Docker image puts
+  its own copy of the file in place (`site/docker/config.js`).
+- **Rejected:** building the address into the compiled code, and one build
+  per place.
+- **Why:** the compiled files are then identical everywhere. Pointing the
+  public page at a public server later is a one line change.
+
+### 2026-12-24: `?backend=` in the address bar only accepts this computer
+
+- **Chosen:** `?backend=ws://localhost:8080/ws` lets the public page talk to
+  a system on the visitor's own computer. Any other host is ignored.
+- **Rejected:** accepting any address there.
+- **Why:** a link is easy to send to someone. If any address were accepted,
+  a crafted link to the real site could send that person's microphone to a
+  stranger's server while the page looked genuine.
+
+### 2026-12-24: Without a backend the page shows a simulation, and says so
+
+- **Chosen:** with no backend the page shows the drawing of a call moving
+  between servers, under a line that starts with the word "Simulation". With
+  a backend that section is replaced by the real controls under a line that
+  starts with "Live".
+- **Rejected:** hiding the interactive part until a public server exists, and
+  showing the drawing without a label.
+- **Why:** a visitor should see the idea at once, and must never mistake a
+  drawing for the running system. The page also lists what was really
+  tested, with the date, and what is not built.
+
+### 2026-12-24: The public site is built by `npm run build`
+
+- **Chosen:** `site/vercel.json` tells the host to run `npm run build` and
+  publish `site/dist`. The build copies `site/static` and compiles
+  `site/src` with `tsc`. The Docker image runs the same command.
+- **Rejected:** committing compiled JavaScript, and writing the page's code
+  in plain JavaScript to avoid a build.
+- **Why:** compiled files in the repository go stale and hide the real
+  source. TypeScript catches mistakes in the call code before a browser
+  runs it.

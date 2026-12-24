@@ -41,7 +41,11 @@ export class Call {
   // though handling one takes several asynchronous steps.
   private work: Promise<void> = Promise.resolve();
 
-  constructor(private readonly handlers: CallHandlers) {}
+  // `backendUrl` is the WebSocket address of the signaling server.
+  constructor(
+    private readonly backendUrl: string,
+    private readonly handlers: CallHandlers,
+  ) {}
 
   // Used by the stats panel and by the automated test.
   peerConnection(): RTCPeerConnection | null {
@@ -61,8 +65,7 @@ export class Call {
     }
 
     this.handlers.onStatus("Connecting");
-    const scheme = location.protocol === "https:" ? "wss" : "ws";
-    const socket = new WebSocket(`${scheme}://${location.host}/ws`);
+    const socket = new WebSocket(this.backendUrl);
     this.socket = socket;
 
     socket.onopen = () => this.send({ type: "join", room });
@@ -206,7 +209,7 @@ export class Call {
     if (!navigator.mediaDevices) {
       throw new Error(
         "This browser only allows the microphone on https or on http://localhost. " +
-          "Open the page as http://localhost:8080.",
+          "Open the page on one of those.",
       );
     }
     try {

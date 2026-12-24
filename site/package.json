@@ -1,0 +1,13 @@
+{
+  "name": "undrop-site",
+  "version": "0.2.0",
+  "private": true,
+  "description": "The Undrop web page: explains the project and is the page people make calls from.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs && tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  }
+}

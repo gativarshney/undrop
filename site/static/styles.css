@@ -94,11 +94,41 @@ ol {
 /* Stage: the diagram and its controls */
 
 .stage {
+  margin: clamp(3rem, 8vw, 6rem) 0;
+}
+
+/* Sections switched off by js/main.js must stay off, whatever their layout. */
+[hidden] {
+  display: none !important;
+}
+
+/* Says plainly whether this is the real system or a drawing of it. */
+.mode {
+  max-width: 44rem;
+  margin-bottom: clamp(1.5rem, 4vw, 2.5rem);
+  padding-left: 0.9rem;
+  border-left: 3px solid var(--signal);
+  font-family: var(--body);
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--mute);
+}
+
+#live .mode {
+  color: var(--text);
+}
+
+.stage-grid {
   display: grid;
   grid-template-columns: minmax(0, 40rem) minmax(15rem, 1fr);
   align-items: center;
   gap: clamp(2rem, 6vw, 5rem);
-  margin: clamp(3rem, 8vw, 6rem) 0;
+}
+
+#live .stage-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
 }
 
 .failover-diagram {
@@ -381,13 +411,12 @@ ol {
   text-wrap: balance;
 }
 
-.crash {
-  margin-top: 1.25rem;
+.button {
   padding: 0.7em 1.1em;
-  border: 1.5px solid var(--signal);
+  border: 1.5px solid var(--standby);
   border-radius: 4px;
   background: transparent;
-  color: var(--signal);
+  color: var(--text);
   font: inherit;
   font-family: var(--display);
   font-size: 1.0625rem;
@@ -396,22 +425,116 @@ ol {
   cursor: pointer;
 }
 
-.crash:hover {
+.button-main {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
+.button:hover {
+  border-color: var(--text);
+}
+
+.button-main:hover {
+  border-color: var(--signal);
   background: var(--signal);
   color: var(--ink);
 }
 
-.crash:focus-visible {
+.button:focus-visible {
   outline: 2px solid var(--signal);
   outline-offset: 4px;
 }
 
-.crash[aria-disabled="true"],
-.crash[aria-disabled="true"]:hover {
+.button:disabled,
+.button:disabled:hover,
+.button[aria-disabled="true"],
+.button[aria-disabled="true"]:hover {
   border-color: var(--rule);
   background: transparent;
   color: var(--standby);
   cursor: default;
+}
+
+.button[aria-pressed="true"] {
+  border-color: var(--signal);
+  background: var(--signal);
+  color: var(--ink);
+}
+
+.crash {
+  margin-top: 1.25rem;
+}
+
+/* The call: room name, the three buttons, and the live numbers */
+
+.call-form label {
+  display: block;
+  margin-bottom: 0.5rem;
+  color: var(--mute);
+  font-size: 0.9375rem;
+}
+
+.call-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.call-row input {
+  flex: 1 1 11rem;
+  min-width: 0;
+  padding: 0.7em 0.9em;
+  border: 1.5px solid var(--rule);
+  border-radius: 4px;
+  background: var(--ink-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 1.0625rem;
+  line-height: 1.25;
+}
+
+.call-row input:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+.call-row input:disabled {
+  color: var(--mute);
+}
+
+#live .console-status {
+  min-height: 2.6em;
+  margin-top: 1.75rem;
+}
+
+.numbers-heading {
+  font-family: var(--display);
+  font-size: 1.1875rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.numbers {
+  margin: 0.75rem 0 0;
+}
+
+.numbers > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--rule);
+}
+
+.numbers dt {
+  color: var(--mute);
+}
+
+.numbers dd {
+  font-family: var(--display);
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .console-note {
@@ -573,6 +696,76 @@ ol {
   color: var(--mute);
 }
 
+/* Plain lists of things that were checked, or that are still missing */
+
+.checks {
+  margin: 1.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checks li {
+  position: relative;
+  padding: 0.8rem 0 0.8rem 2rem;
+  border-top: 1px solid var(--rule);
+}
+
+.checks li::before {
+  content: "";
+  position: absolute;
+  left: 0.15rem;
+  top: 1.25rem;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: var(--signal);
+}
+
+.checks-open {
+  margin-top: 0;
+}
+
+.checks-open li {
+  color: var(--mute);
+}
+
+.checks-open li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.checks-open li::before {
+  border: 1.5px solid var(--standby);
+  background: transparent;
+}
+
+.checks-open li:first-child::before {
+  top: 0.45rem;
+}
+
+.proof {
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--rule);
+  font-family: var(--display);
+  font-size: 1.1875rem;
+  line-height: 1.4;
+}
+
+.proof + .caveat,
+.caveat + p {
+  margin-top: 1rem;
+}
+
+code {
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+  background: var(--ink-raised);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
 /* Build plan */
 
 .plan {
@@ -607,7 +800,8 @@ ol {
   white-space: nowrap;
 }
 
-.plan .current {
+.plan .current,
+.plan .done {
   color: var(--text);
 }
 
@@ -645,7 +839,8 @@ a:focus-visible {
 }
 
 @media (max-width: 54rem) {
-  .stage {
+  .stage-grid,
+  #live .stage-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
