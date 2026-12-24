@@ -24,6 +24,14 @@ export interface Room {
   peers: string[];
 }
 
+// Limits for a system that strangers can reach. 0 means no limit.
+export interface Limits {
+  // How many calls may run at the same time.
+  maxRooms: number;
+  // How long one call may last, in milliseconds.
+  maxCallMs: number;
+}
+
 // The part of a media server connection that the decisions below need.
 export interface NodeLink {
   readonly id: string;
@@ -50,12 +58,20 @@ export class Coordinator {
   private readonly rooms = new Map<string, Room>();
   // peer ID -> name of the room it is in
   private readonly roomOfPeer = new Map<string, string>();
+  // room name -> when this coordinator first knew the room, for the limit on
+  // the length of a call. It is not kept in Redis: after a restart of the
+  // coordinator the clock of a running call starts again. For a limit that
+  // only exists to stop abuse, that is good enough.
+  private readonly knownSince = new Map<string, number>();
 
   constructor(
     private readonly store: Store,
     // In the order they are tried when several are equally busy.
     private readonly nodes: ReadonlyMap<string, NodeLink>,
     private readonly deliver: Deliver,
+    private readonly limits: Limits = { maxRooms: 0, maxCallMs: 0 },
+    // The time in milliseconds. Handed in so that a test can set the clock.
+    private readonly now: () => number = Date.now,
   ) {}
 
   // Reads back the calls that were running before this process started.
@@ -72,6 +88,11 @@ export class Coordinator {
     const existing = this.rooms.get(roomName);
     if (existing && existing.peers.length >= MAX_PEERS_PER_ROOM) {
       this.turnAway(peer, "room-full", `Room "${roomName}" already has two people. Try another room name.`);
+      return;
+    }
+
+    if (!existing && this.limits.maxRooms > 0 && this.rooms.size >= this.limits.maxRooms) {
+      this.turnAway(peer, "unavailable", "Every call slot of this system is in use. Try again in a few minutes.");
       return;
     }
 
@@ -123,7 +144,7 @@ export class Coordinator {
     const next: Room = { ...room, peers: others };
     this.roomOfPeer.delete(peer);
     if (others.length > 0) this.rooms.set(room.name, next);
-    else this.rooms.delete(room.name);
+    else this.forget(room);
 
     // The peer is gone whether or not the store can be reached. If this
     // write fails, the store is corrected the next time signaling or the
@@ -160,6 +181,18 @@ export class Coordinator {
       if (!this.roomOfPeer.has(peer)) {
         this.turnAway(peer, "unavailable", "The call was lost while the system restarted. Join again.");
       }
+    }
+  }
+
+  // Ends every call that has lasted longer than allowed. Called regularly.
+  async endOverdueRooms(): Promise<void> {
+    const limit = this.limits.maxCallMs;
+    if (limit <= 0) return;
+    for (const room of [...this.rooms.values()]) {
+      if (this.now() - (this.knownSince.get(room.name) ?? this.now()) < limit) continue;
+      const seconds = Math.round(limit / 1000);
+      const length = seconds % 60 === 0 ? `${seconds / 60} minutes` : `${seconds} seconds`;
+      await this.endRoom(room, "time-limit", `This system ends every call after ${length}. You can join again.`);
     }
   }
 
@@ -254,6 +287,8 @@ export class Coordinator {
         rooms: this.loadOf(node.id),
       })),
       room: room ? { name: room.name, node: room.primary, standby: room.standby, people: room.peers.length } : null,
+      // So that the page can say what the limits are before someone hits one.
+      limits: { rooms: this.limits.maxRooms, callSeconds: Math.round(this.limits.maxCallMs / 1000) },
     };
   }
 
@@ -302,7 +337,15 @@ export class Coordinator {
     // Rooms written by an earlier version have no spare.
     const complete: Room = { ...room, warm: room.warm ?? false, standby: room.standby ?? null };
     this.rooms.set(complete.name, complete);
+    if (!this.knownSince.has(complete.name)) this.knownSince.set(complete.name, this.now());
     for (const peer of complete.peers) this.roomOfPeer.set(peer, complete.name);
+  }
+
+  // The opposite of remember(), for a room that has ended.
+  private forget(room: Room): void {
+    this.rooms.delete(room.name);
+    this.knownSince.delete(room.name);
+    for (const peer of room.peers) this.roomOfPeer.delete(peer);
   }
 
   // Tells a peer that it is not in a room, and why.
@@ -327,7 +370,7 @@ export class Coordinator {
     const spare = room.standby !== null && this.nodes.get(room.standby)?.isUp() ? room.standby : null;
     const to = spare ?? this.pickNode([from]);
     if (to === null) {
-      await this.endRoom(room, `Media server ${from} ${what} and no other one is running. The call has ended.`);
+      await this.endRoom(room, "media-lost", `Media server ${from} ${what} and no other one is running. The call has ended.`);
       return;
     }
 
@@ -336,7 +379,11 @@ export class Coordinator {
     // that the next coordinator finds on the wrong media server and breaks.
     const moved: Room = { ...room, primary: to, standby: null };
     if (!(await this.persist(moved))) {
-      await this.endRoom(room, `Media server ${from} ${what} and the move could not be recorded. The call has ended.`);
+      await this.endRoom(
+        room,
+        "media-lost",
+        `Media server ${from} ${what} and the move could not be recorded. The call has ended.`,
+      );
       return;
     }
     this.rooms.set(room.name, moved);
@@ -374,16 +421,16 @@ export class Coordinator {
     }
   }
 
-  private async endRoom(room: Room, message: string): Promise<void> {
-    this.rooms.delete(room.name);
-    for (const peer of room.peers) this.roomOfPeer.delete(peer);
+  // Ends a call for everyone in it, and tells them why.
+  private async endRoom(room: Room, code: ErrorCode, message: string): Promise<void> {
+    this.forget(room);
     await this.persist({ ...room, peers: [] });
     console.log(`room=${room.name} ended: ${message}`);
 
     for (const peer of room.peers) {
       // In case a media server is running and still holds a part of it.
       for (const id of this.nodesOf(room)) this.nodes.get(id)?.send({ type: "leave", room: room.name, peer });
-      this.turnAway(peer, "media-lost", message);
+      this.turnAway(peer, code, message);
     }
   }
 

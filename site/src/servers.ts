@@ -7,6 +7,8 @@ interface SystemState {
   // Present only when the question named a room that exists.
   // `standby` is the media server that holds a second, ready connection.
   room: { name: string; node: string; standby: string | null; people: number } | null;
+  // What this system allows. 0 means no limit.
+  limits?: { rooms: number; callSeconds: number };
 }
 
 const REFRESH_MS = 1000;
@@ -18,6 +20,8 @@ export class ServerMap {
   constructor(
     figure: HTMLElement,
     private readonly list: HTMLElement,
+    // Where the limits of this system are written, if it has any.
+    private readonly limitsNote: HTMLElement,
     private readonly stateUrl: string,
     // The room this tab is in, or null.
     private readonly currentRoom: () => string | null,
@@ -48,6 +52,7 @@ export class ServerMap {
 
   private draw(state: SystemState): void {
     delete this.list.dataset.stale;
+    this.limitsNote.textContent = describeLimits(state.limits);
     const carrying = state.room?.node ?? null;
     const spare = state.room?.standby ?? null;
 
@@ -81,6 +86,18 @@ function describe(node: SystemState["nodes"][number], carrying: string | null, s
   if (node.id === spare) return "Standing by for your call";
   if (node.rooms === 0) return "Running, no calls";
   return node.rooms === 1 ? "Running, 1 call" : `Running, ${node.rooms} calls`;
+}
+
+// A public system limits what a visitor can use up. The page says so before
+// someone runs into it.
+function describeLimits(limits: SystemState["limits"]): string {
+  const parts: string[] = [];
+  if (limits?.callSeconds) {
+    const minutes = limits.callSeconds / 60;
+    parts.push(`ends every call after ${Number.isInteger(minutes) ? `${minutes} minutes` : `${limits.callSeconds} seconds`}`);
+  }
+  if (limits?.rooms) parts.push(`carries at most ${limits.rooms} ${limits.rooms === 1 ? "call" : "calls"} at a time`);
+  return parts.length === 0 ? "" : `This system ${parts.join(" and ")}.`;
 }
 
 // Copies the simulation's drawing into the live part of the page and labels

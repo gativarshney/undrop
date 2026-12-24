@@ -19,6 +19,10 @@ const ALLOW_CRASH = process.env.ALLOW_CRASH === "1";
 // media server gets after a start (CRASH_REST_MS in coordinator.ts), this
 // keeps the switch from being used to hold all of them down.
 const CRASH_PAUSE_MS = 2000;
+// Limits for a system that strangers can reach. 0 means no limit, which is
+// right on your own computer.
+const MAX_ROOMS = Number(process.env.MAX_ROOMS ?? 0);
+const MAX_CALL_SECONDS = Number(process.env.MAX_CALL_SECONDS ?? 0);
 
 // ---- One thing at a time ------------------------------------------------------
 //
@@ -47,7 +51,10 @@ const deliver: Deliver = (peer, message, final) => {
 
 const store = new RedisStore(REDIS_URL);
 const nodes = new Map<string, MediaNode>();
-const coordinator = new Coordinator(store, nodes, deliver);
+const coordinator = new Coordinator(store, nodes, deliver, {
+  maxRooms: MAX_ROOMS,
+  maxCallMs: MAX_CALL_SECONDS * 1000,
+});
 
 function handleSignaling(request: SignalingRequest): Promise<void> | void {
   switch (request.type) {
@@ -155,10 +162,15 @@ async function main(): Promise<void> {
     );
   }
 
+  // Like every other change, ending a call that ran too long waits its
+  // turn in the queue.
+  if (MAX_CALL_SECONDS > 0) setInterval(() => enqueue(() => coordinator.endOverdueRooms()), 1000);
+
   http.listen(PORT, () => {
     console.log(
       `coordinator listening on port ${PORT}, media servers: ${[...nodes.keys()].join(", ")}, ` +
-        `heartbeat limit ${HEARTBEAT_TIMEOUT_MS} ms, crash switch ${ALLOW_CRASH ? "on" : "off"}`,
+        `heartbeat limit ${HEARTBEAT_TIMEOUT_MS} ms, crash switch ${ALLOW_CRASH ? "on" : "off"}, ` +
+        `at most ${MAX_ROOMS || "any number of"} calls, each at most ${MAX_CALL_SECONDS || "any number of"} seconds`,
     );
   });
 }

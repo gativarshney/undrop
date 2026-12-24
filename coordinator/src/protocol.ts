@@ -11,7 +11,7 @@ export interface PeerRef {
 //
 // The coordinator writes these. Signaling passes them on without looking.
 
-export type ErrorCode = "room-full" | "unavailable" | "media-lost" | "media-error";
+export type ErrorCode = "room-full" | "unavailable" | "media-lost" | "media-error" | "time-limit";
 
 export type BrowserBound =
   // `node` is the media server that carries the call. `standby` is the one

@@ -31,6 +31,16 @@ The TypeScript types are in `signaling/src/protocol.ts` and
 
 Address: `ws://localhost:8080/ws` (the web server passes it on to signaling).
 
+Signaling can be told to accept fewer connections. All three settings are
+off unless they are set:
+
+- `ALLOWED_ORIGINS`: the web pages that may connect, separated by commas.
+  A connection from any other page is refused with HTTP 403.
+- `MAX_CLIENTS`: how many connections may be open at once. One more is
+  refused with HTTP 503.
+- A connection that has been in no room for a minute is closed. This one
+  is always on.
+
 ### Browser to signaling
 
 | Message | Meaning |
@@ -58,7 +68,13 @@ Error codes from signaling, which leave you where you were: `bad-message`,
 `bad-room`, `already-joined`, `not-joined`, `unavailable`.
 
 Error codes from the coordinator, after which you are not in a room:
-`room-full`, `unavailable`, `media-lost`, `media-error`.
+`room-full`, `unavailable`, `media-lost`, `media-error`, `time-limit`.
+
+`time-limit` means the call ran for as long as this system allows
+(`MAX_CALL_SECONDS` of the coordinator). `unavailable` is also the answer
+to a new room when the system already runs as many calls as it allows
+(`MAX_ROOMS`). Joining a room that exists is never refused for that
+reason. Both limits are off unless they are set.
 
 ## Link 2: signaling and coordinator
 
@@ -156,8 +172,8 @@ Every message except `hello`, `heartbeat` and `crash` names a `room` and a
 - **A browser may switch to its standby before it is told.** The audio
   arrives over both connections. If the primary's has been silent for
   100 ms and the standby's has not stopped in that time, the browser
-  plays the standby's. That changes nothing for anyone else. The room has a new primary only when the
-  coordinator says `moved`.
+  plays the standby's. That changes nothing for anyone else. The room has
+  a new primary only when the coordinator says `moved`.
 - Offers and candidates from a media server that is neither primary nor
   standby of the room are dropped by the coordinator, and so are answers
   and candidates meant for it. A browser therefore never gets an old offer
@@ -190,8 +206,11 @@ has, and the coordinator compares it with what it has in Redis.
 `/state`.
 
 ```json
-{"nodes":[{"id":"media-1","up":true,"rooms":1},{"id":"media-2","up":true,"rooms":0},{"id":"media-3","up":true,"rooms":0}],"room":null}
+{"nodes":[{"id":"media-1","up":true,"rooms":1},{"id":"media-2","up":true,"rooms":0},{"id":"media-3","up":true,"rooms":0}],"room":null,"limits":{"rooms":0,"callSeconds":0}}
 ```
+
+`limits` is what this system allows: how many calls at once, and how long
+one may last. 0 means no limit. The page shows them.
 
 `rooms` counts the rooms a media server works for, as primary or as
 standby.

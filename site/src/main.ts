@@ -73,6 +73,7 @@ function startLive(backend: string): void {
   const serverMap = new ServerMap(
     liveServers,
     element<HTMLElement>("server-list"),
+    element<HTMLElement>("limits-note"),
     apiUrl(backend, "state"),
     () => currentRoom,
   );

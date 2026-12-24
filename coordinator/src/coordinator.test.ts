@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Coordinator, type NodeLink, type Room } from "./coordinator";
+import { Coordinator, type Limits, type NodeLink, type Room } from "./coordinator";
 import type { BrowserBound, MediaRequest } from "./protocol";
 import type { Store } from "./store";
 
@@ -46,12 +46,19 @@ interface Delivered {
   final: boolean;
 }
 
-function setUp(store = new FakeStore()) {
+// `clock.now` is the time the coordinator sees. A test moves it by hand.
+function setUp(store = new FakeStore(), limits: Limits = { maxRooms: 0, maxCallMs: 0 }, clock = { now: 0 }) {
   const nodes = new Map<string, FakeNode>(["media-1", "media-2", "media-3"].map((id) => [id, new FakeNode(id)]));
   const delivered: Delivered[] = [];
-  const coordinator = new Coordinator(store, nodes, (peer, message, final) => {
-    delivered.push({ peer, message, final: final === true });
-  });
+  const coordinator = new Coordinator(
+    store,
+    nodes,
+    (peer, message, final) => {
+      delivered.push({ peer, message, final: final === true });
+    },
+    limits,
+    () => clock.now,
+  );
   // The last message of one type that a peer was sent.
   const last = (peer: string, type: BrowserBound["type"]) =>
     delivered.filter((entry) => entry.peer === peer && entry.message.type === type).at(-1);
@@ -454,4 +461,78 @@ test("a standby that restarted and came back empty is simply told again", async 
   assert.equal(store.rooms.get("a")?.standby, "media-2");
   assert.deepEqual(nodes.get("media-2")!.sent, [{ type: "join", room: "a", peer: "a1" }]);
   assert.equal(last("a1", "moved"), undefined);
+});
+
+// ---- Limits for a system that strangers can reach -------------------------------
+
+test("with every call slot in use a new room is refused, but a running one can still be joined", async () => {
+  const { coordinator, store, last } = setUp(new FakeStore(), { maxRooms: 2, maxCallMs: 0 });
+  await coordinator.join("a", "a1");
+  await coordinator.join("b", "b1");
+
+  await coordinator.join("c", "c1");
+  assert.equal(store.rooms.has("c"), false);
+  const refusal = last("c1", "error");
+  assert.equal(refusal?.final, true);
+  assert.equal(refusal?.message.type === "error" && refusal.message.code, "unavailable");
+
+  // The second person of a running call takes no new slot.
+  await coordinator.join("b", "b2");
+  assert.deepEqual(store.rooms.get("b")?.peers, ["b1", "b2"]);
+
+  // A slot is free again as soon as a call has ended.
+  await coordinator.leave("a1");
+  await coordinator.join("c", "c2");
+  assert.equal(store.rooms.has("c"), true);
+});
+
+test("a call that has lasted too long is ended, and both people are told why", async () => {
+  const clock = { now: 1000 };
+  const { coordinator, store, nodes, last } = setUp(new FakeStore(), { maxRooms: 0, maxCallMs: 300_000 }, clock);
+  await coordinator.join("a", "a1", true);
+  await coordinator.join("a", "a2", true);
+  clock.now += 200_000;
+  await coordinator.join("b", "b1");
+
+  // Not yet: one millisecond is missing.
+  clock.now = 1000 + 299_999;
+  await coordinator.endOverdueRooms();
+  assert.equal(store.rooms.has("a"), true);
+
+  clock.now = 1000 + 300_000;
+  await coordinator.endOverdueRooms();
+  assert.equal(store.rooms.has("a"), false);
+  assert.equal(store.rooms.has("b"), true, "a younger call is not touched");
+  for (const peer of ["a1", "a2"]) {
+    assert.deepEqual(last(peer, "error"), {
+      peer,
+      message: {
+        type: "error",
+        code: "time-limit",
+        message: "This system ends every call after 5 minutes. You can join again.",
+      },
+      final: true,
+    });
+  }
+  // The primary and the standby are both told to let go of both people.
+  for (const id of ["media-1", "media-2"]) {
+    assert.deepEqual(nodes.get(id)!.sent.slice(-2), [
+      { type: "leave", room: "a", peer: "a1" },
+      { type: "leave", room: "a", peer: "a2" },
+    ]);
+  }
+
+  // The same room name can be used again, with a clock of its own.
+  await coordinator.join("a", "a3");
+  await coordinator.endOverdueRooms();
+  assert.equal(store.rooms.has("a"), true);
+});
+
+test("without limits nothing is refused and nothing is ended", async () => {
+  const clock = { now: 0 };
+  const { coordinator, store } = setUp(new FakeStore(), { maxRooms: 0, maxCallMs: 0 }, clock);
+  for (const name of ["a", "b", "c", "d", "e"]) await coordinator.join(name, `${name}1`);
+  clock.now = 10 * 24 * 3600 * 1000;
+  await coordinator.endOverdueRooms();
+  assert.equal(store.rooms.size, 5);
 });

@@ -1076,3 +1076,51 @@ was rejected, and why. Newest entries are at the bottom of each section.
   reported. The second rejected rule would hide the same case in another
   way, and would leave a person in silence whose primary connection never
   comes up while the standby works.
+
+## Limits, and a setup for a public machine
+
+### 2026-12-24: The coordinator limits how many calls run and how long one lasts
+
+- **Chosen:** two settings of the coordinator, `MAX_ROOMS` and
+  `MAX_CALL_SECONDS`. Both are off unless set. With every call slot in
+  use, a new room is refused with a message. Joining a room that exists is
+  never refused for that reason. A call that has lasted too long is ended,
+  and both people are told why with the code `time-limit`. The page asks
+  the coordinator for the limits and shows them next to the Join button.
+- **Rejected:** limits in the web server by address (so many requests per
+  IP). Keeping a room's start time in Redis. Accounts and logins.
+- **Why:** the coordinator is the only part that knows what a room is, so
+  it is the only place where "four calls" and "five minutes" can be
+  counted exactly. Limits by address punish people who share one address
+  and stop nobody who has several. The start time is kept in memory only:
+  if the coordinator restarts, a call's clock starts again, so a call can
+  last one limit longer than it should. That is harmless, and it saves a
+  field that every reader of the Redis record would have to know about.
+  Accounts would be a second project.
+
+### 2026-12-24: A call's age is checked once a second, not with one timer per room
+
+- **Chosen:** the coordinator looks at all rooms once a second and ends
+  the ones that are too old. The look is queued like every other event.
+- **Rejected:** a timer per room, set when the room is made.
+- **Why:** a timer per room has to be cancelled when the room empties,
+  moved when a coordinator restarts, and it fires outside the queue. One
+  loop over a handful of rooms has none of these cases. A call can end up
+  to a second late, which nobody notices.
+
+### 2026-12-24: Signaling refuses pages it was not set up for
+
+- **Chosen:** three brakes in signaling. `ALLOWED_ORIGINS` names the web
+  pages that may connect, and a WebSocket from any other page is refused
+  before it is accepted. `MAX_CLIENTS` caps the connections that are open
+  at once. A connection that is in no room for a minute is closed. The
+  first two are off unless set.
+- **Rejected:** a token the page has to show. Treating the origin check
+  as security.
+- **Why:** a browser always tells the server which page opened a
+  WebSocket and a page cannot lie about it, so this stops other websites
+  from using the machine through their visitors. A program that is not a
+  browser can claim any origin. The documentation says so. A token would
+  be in the page's source for everyone to read, so it would add work and
+  no safety. What really bounds the damage is the small fixed numbers:
+  so many connections, so many calls, so many minutes.

@@ -17,6 +17,24 @@ const PING_INTERVAL_MS = 20_000;
 // The largest message a browser may send. An SDP answer is about 1 KB.
 const MAX_MESSAGE_BYTES = 64 * 1024;
 
+// Two settings for a system that strangers can reach. Left out, there is
+// no limit, which is right on your own computer.
+//
+// The web pages that may connect, as origins separated by commas, for
+// example "https://undrop.vercel.app". A browser always says which page a
+// WebSocket comes from, so this keeps other websites from using this
+// server through their visitors. A program that is not a browser can say
+// anything, so it is not a lock.
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter((origin) => origin !== "");
+// How many browser tabs may be connected at the same time.
+const MAX_CLIENTS = Number(process.env.MAX_CLIENTS ?? 0);
+// The page connects and joins at once. A connection that is in no room for
+// this many pings in a row is not the page, and is closed.
+const IDLE_PINGS = 3;
+
 // One browser tab that is connected to us.
 interface Client {
   socket: WebSocket;
@@ -27,6 +45,8 @@ interface Client {
   peerId: string | null;
   // False if the last ping was not answered. Used to find dead connections.
   alive: boolean;
+  // How many pings in a row found this client in no room.
+  idlePings: number;
 }
 
 // peer ID -> client, for every client that is in a room
@@ -176,10 +196,24 @@ const http = createServer((request, response) => {
   response.writeHead(404).end();
 });
 
-const wss = new WebSocketServer({ server: http, path: "/ws", maxPayload: MAX_MESSAGE_BYTES });
+const wss = new WebSocketServer({
+  server: http,
+  path: "/ws",
+  maxPayload: MAX_MESSAGE_BYTES,
+  // Asked before a connection is accepted.
+  verifyClient: ({ origin }, answer) => {
+    if (ALLOWED_ORIGINS.length > 0 && !ALLOWED_ORIGINS.includes(origin)) {
+      answer(false, 403, "This page may not use this server.");
+    } else if (MAX_CLIENTS > 0 && wss.clients.size >= MAX_CLIENTS) {
+      answer(false, 503, "Too many people are connected. Try again later.");
+    } else {
+      answer(true);
+    }
+  },
+});
 
 wss.on("connection", (socket) => {
-  const client: Client = { socket, room: null, peerId: null, alive: true };
+  const client: Client = { socket, room: null, peerId: null, alive: true, idlePings: 0 };
 
   socket.on("message", (data) => handleBrowserMessage(client, data.toString()));
   socket.on("pong", () => {
@@ -191,7 +225,8 @@ wss.on("connection", (socket) => {
   // Each connection gets its own ping timer. A tab that lost its network
   // never says goodbye, so a missed pong is how we notice and clean up.
   const pingTimer = setInterval(() => {
-    if (!client.alive) {
+    client.idlePings = client.room === null ? client.idlePings + 1 : 0;
+    if (!client.alive || client.idlePings >= IDLE_PINGS) {
       socket.terminate(); // fires "close", which calls leave()
       return;
     }
@@ -202,7 +237,10 @@ wss.on("connection", (socket) => {
 });
 
 http.listen(PORT, () => {
-  console.log(`signaling listening on port ${PORT}, coordinator at ${COORDINATOR_URL}`);
+  console.log(
+    `signaling listening on port ${PORT}, coordinator at ${COORDINATOR_URL}, ` +
+      `pages allowed: ${ALLOWED_ORIGINS.join(" ") || "any"}, at most ${MAX_CLIENTS || "any number of"} connections`,
+  );
 });
 
 // Docker stops a container with SIGTERM. Without this, Node ignores it when
