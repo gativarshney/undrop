@@ -491,3 +491,167 @@ was rejected, and why. Newest entries are at the bottom of each section.
 - **Why:** compiled files in the repository go stale and hide the real
   source. TypeScript catches mistakes in the call code before a browser
   runs it.
+
+## Coordinator, three media servers and Redis
+
+### 2026-12-24: The coordinator is its own service, written in TypeScript
+
+- **Chosen:** a separate `coordinator/` service in TypeScript. It is the only
+  thing that talks to the media servers. Signaling keeps the browsers'
+  WebSockets and passes everything on.
+- **Rejected:** putting the decisions inside signaling. Writing the
+  coordinator in C++ or Go.
+- **Why separate:** the two have different jobs and fail differently.
+  Signaling holds one socket per browser, so restarting it cuts every browser
+  off. The coordinator holds no browser socket, so it can be restarted while
+  calls run, and that is tested.
+- **Why TypeScript:** the coordinator only moves small JSON messages and
+  never touches an audio packet, so speed is not the concern. It shares its
+  message style with signaling, and one less language keeps the project
+  readable.
+
+### 2026-12-24: Signaling passes the coordinator's messages on unread
+
+- **Chosen:** the coordinator sends `{"type":"to-peer","peer":...,"message":...}`
+  and signaling gives `message` to that browser without looking inside. A
+  `final` flag says the peer is out of its room.
+- **Rejected:** one message type on this link for each thing a browser can
+  be told.
+- **Why:** every new thing the coordinator wants to tell a browser would
+  otherwise need a change in signaling too. Now signaling does not change
+  when the coordinator learns something new.
+
+### 2026-12-24: Offers, answers and candidates name their media server
+
+- **Chosen:** `offer`, `answer` and `candidate` carry a `node` field in both
+  directions.
+- **Rejected:** leaving it out while a browser has one connection.
+- **Why:** an answer must reach the media server whose offer it answers.
+  With several media servers the browser has to say which one it means.
+  The later phases, where a browser talks to two media servers, need it too.
+
+### 2026-12-24: Call state is one JSON string per room in Redis
+
+- **Chosen:** `undrop:room:<name>` holds the room as JSON (name, media
+  server, peer IDs). The set `undrop:rooms` holds all room names. Both are
+  written in one `MULTI`, so they change together.
+- **Rejected:** a Redis hash per room plus a set of peers. Scanning for keys
+  instead of keeping an index set.
+- **Why:** a room is small and is always read and written whole. One value
+  cannot be half written. `SCAN` over all keys gets slower as Redis fills,
+  and the set gives the list directly.
+
+### 2026-12-24: Write to Redis first, then act
+
+- **Chosen:** on a join the coordinator writes the room's new state to Redis
+  and only then tells the media server and the browser. If the write fails,
+  the join is refused with `unavailable`.
+- **Rejected:** acting first and writing afterwards. Queueing writes while
+  Redis is down.
+- **Why:** a call that runs but is not in Redis would be lost by a restart
+  of the coordinator, which is exactly what Redis is there to prevent.
+  A leave is different: the person is gone whether or not Redis answers, so
+  it is carried out anyway and the store is corrected at the next `hello`.
+
+### 2026-12-24: One coordinator, so no lease or lock in Redis
+
+- **Chosen:** exactly one coordinator writes the state. It handles one
+  message at a time through a queue, so two changes never overlap.
+- **Rejected:** leases, locks or compare-and-set on every write.
+- **Why:** those protect against two writers. There is one. Adding them now
+  would be code that nothing exercises. The cost is plain: while the
+  coordinator is down, nobody can join or leave, although running calls
+  continue. A second coordinator would need this decision reopened.
+
+### 2026-12-24: Redis commands fail fast
+
+- **Chosen:** the Redis client's offline queue is off, and every command has
+  a one second limit.
+- **Rejected:** the client's default, which keeps commands and sends them
+  when Redis is back.
+- **Why:** the coordinator handles one message at a time. A command that
+  waits for a Redis that is down would stop every other call too. And a
+  join that is carried out a minute late is worse than one that is refused.
+
+### 2026-12-24: Redis keeps nothing on disk
+
+- **Chosen:** Redis runs with `--save "" --appendonly no`.
+- **Rejected:** snapshots or an append-only file.
+- **Why:** the state describes calls that are running right now. It has to
+  outlive the coordinator, not Redis. After a restart of Redis the old state
+  would describe calls nobody can be sure still exist.
+
+### 2026-12-24: New rooms go to the media server with the fewest rooms
+
+- **Chosen:** least rooms first. When several are equal, the first in the
+  order of `MEDIA_NODES`.
+- **Rejected:** round robin, random choice, and hashing the room name.
+- **Why:** round robin and random do not look at what is already running,
+  so they can pile calls on one server after some rooms end. Hashing the
+  room name makes placement change for every room when a server is added or
+  lost. Counting is simple, and the fixed tie rule makes placement
+  predictable, which the tests rely on.
+
+### 2026-12-24: Three media servers, each with its own UDP port
+
+- **Chosen:** `media-1`, `media-2`, `media-3` from the same image, on UDP
+  ports 40001, 40002 and 40003, each published on 127.0.0.1.
+- **Rejected:** two media servers. One shared port behind a UDP load
+  balancer.
+- **Why three:** with two, the server that takes over a call has no spare
+  behind it. The later phase with a warm second line needs a third to become
+  the next spare.
+- **Why separate ports:** a browser must reach one specific media server,
+  the one that holds its call. A different port per server is the simplest
+  way to say which one, and needs no extra part in between.
+
+### 2026-12-24: A lost coordinator does not end calls
+
+- **Chosen:** when its control link closes, a media server keeps its calls.
+  After 30 seconds without a coordinator (`CONTROL_GRACE_SECONDS`) it drops
+  them.
+- **Rejected:** dropping every call at once when the link closes, which is
+  what the first version did. Keeping calls for ever.
+- **Why:** audio does not pass through the coordinator, so its restart is no
+  reason to cut anyone off. But a media server left alone for good would
+  carry calls that nobody can end, so there is a limit.
+
+### 2026-12-24: A closed control link means the media server is gone
+
+- **Chosen:** the coordinator treats a media server as down the moment its
+  control link closes, and ends that server's rooms.
+- **Rejected:** waiting a few seconds to see if the link comes back.
+- **Why:** when a process dies, the operating system closes its sockets at
+  once, so this is the fastest sign of a crash there is. Waiting would only
+  delay the news. If the media server was in fact alive, it is told to drop
+  those calls when it connects again.
+
+### 2026-12-24: Both sides say what they hold when they connect
+
+- **Chosen:** signaling and each media server send a `hello` with the full
+  list of their peers on every new connection. The coordinator compares it
+  with its own state and corrects the differences.
+- **Rejected:** assuming that nothing changed while a link was down.
+  Replaying missed messages.
+- **Why:** a browser can close its tab while the coordinator is restarting,
+  and a media server can restart too. Comparing full lists repairs every
+  such case with one rule, and needs no memory of what was missed.
+
+### 2026-12-24: The page can ask about media servers, but not list rooms
+
+- **Chosen:** `/api/state` shows each media server, whether it is up, and
+  how many rooms it carries. A room is described only when its name is given.
+- **Rejected:** listing all rooms.
+- **Why:** a room has no password. A public list of room names would be an
+  invitation to walk into other people's calls.
+
+### 2026-12-24: The coordinator's rules have unit tests that run in the build
+
+- **Chosen:** `coordinator/src/coordinator.ts` touches no socket. Its store
+  and media servers are handed to it, and `coordinator.test.ts` replaces
+  them with ones in memory. The tests run during `docker build` with Node's
+  built-in test runner.
+- **Rejected:** testing these rules only through browsers.
+- **Why:** cases like "a peer left while the coordinator was restarting"
+  are hard to produce with real browsers and take milliseconds here. A
+  failed test stops the image from being built.

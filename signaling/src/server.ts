@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
-import { MediaLink } from "./media-link";
-import type { BrowserMessage, ErrorCode, MediaEvent, ServerMessage } from "./protocol";
+import { CoordinatorLink } from "./coordinator-link";
+import type { BrowserMessage, ErrorCode, OwnMessage, ToPeer } from "./protocol";
+
+// Signaling is the door for browsers. It holds one WebSocket per browser tab,
+// checks what the browser sends, and passes it on to the coordinator. It
+// decides nothing about calls: who may join, and which media server carries
+// a room, is the coordinator's business.
 
 const PORT = Number(process.env.PORT ?? 8081);
-const MEDIA_SERVER_URL = process.env.MEDIA_SERVER_URL ?? "ws://media-server:9000";
+const COORDINATOR_URL = process.env.COORDINATOR_URL ?? "ws://coordinator:8082/signaling";
 
-const MAX_PEERS_PER_ROOM = 2;
 const ROOM_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const PING_INTERVAL_MS = 20_000;
 // The largest message a browser may send. An SDP answer is about 1 KB.
@@ -25,30 +29,28 @@ interface Client {
   alive: boolean;
 }
 
-// room name -> (peer ID -> client)
-const rooms = new Map<string, Map<string, Client>>();
+// peer ID -> client, for every client that is in a room
+const peers = new Map<string, Client>();
 
-const media = new MediaLink(MEDIA_SERVER_URL, {
-  onEvent: handleMediaEvent,
-  onDown: handleMediaDown,
+const coordinator = new CoordinatorLink(COORDINATOR_URL, {
+  currentPeers: () => [...peers].map(([peer, client]) => ({ room: client.room!, peer })),
+  onMessage: handleCoordinatorMessage,
 });
-
-// The one place that decides which media server carries a room. Today there
-// is one media server. A coordinator will later choose between several here.
-function pickMediaServer(_room: string): MediaLink {
-  return media;
-}
 
 // ---- Sending ----------------------------------------------------------------
 
-function send(client: Client, message: ServerMessage): void {
+function send(client: Client, message: object): void {
   if (client.socket.readyState === WebSocket.OPEN) {
     client.socket.send(JSON.stringify(message));
   }
 }
 
+function sendOwn(client: Client, message: OwnMessage): void {
+  send(client, message);
+}
+
 function sendError(client: Client, code: ErrorCode, message: string): void {
-  send(client, { type: "error", code, message });
+  sendOwn(client, { type: "error", code, message });
 }
 
 // ---- Messages from a browser -------------------------------------------------
@@ -68,11 +70,11 @@ function handleBrowserMessage(client: Client, raw: string): void {
       return;
     case "leave":
       leave(client);
-      send(client, { type: "left" });
+      sendOwn(client, { type: "left" });
       return;
     case "answer":
     case "candidate":
-      relayToMedia(client, message);
+      relay(client, message);
       return;
     default:
       sendError(client, "bad-message", "Unknown message type.");
@@ -88,33 +90,18 @@ function join(client: Client, room: unknown): void {
     sendError(client, "bad-room", "A room name is 1 to 64 letters, digits, - or _.");
     return;
   }
-
-  const link = pickMediaServer(room);
-  const node = link.nodeId();
-  if (!link.isUp() || node === null) {
-    sendError(client, "media-unavailable", "The media server is not reachable. Try again in a moment.");
-    return;
-  }
-
-  const members = rooms.get(room) ?? new Map<string, Client>();
-  if (members.size >= MAX_PEERS_PER_ROOM) {
-    sendError(client, "room-full", `Room "${room}" already has two people. Try another room name.`);
+  if (!coordinator.isUp()) {
+    sendError(client, "unavailable", "The system is starting. Try again in a moment.");
     return;
   }
 
   const peerId = randomUUID();
-  const others = [...members.values()];
-  members.set(peerId, client);
-  rooms.set(room, members);
   client.room = room;
   client.peerId = peerId;
+  peers.set(peerId, client);
 
-  console.log(`room=${room} peer=${peerId} joined (${members.size} in room)`);
-  send(client, { type: "joined", room, peerId, node, others: others.length });
-  for (const other of others) send(other, { type: "peer-joined" });
-
-  // The media server answers with an offer for this peer.
-  link.send({ type: "join", room, peer: peerId });
+  // The coordinator answers with "joined", or with an error that ends it.
+  coordinator.send({ type: "join", room, peer: peerId });
 }
 
 // Takes the client out of its room, if it is in one. Called for a "leave"
@@ -124,77 +111,56 @@ function leave(client: Client): void {
   const { room, peerId } = client;
   if (room === null || peerId === null) return;
 
-  client.room = null;
-  client.peerId = null;
-
-  const members = rooms.get(room);
-  if (members) {
-    members.delete(peerId);
-    if (members.size === 0) rooms.delete(room);
-    for (const other of members.values()) send(other, { type: "peer-left" });
-  }
-
-  console.log(`room=${room} peer=${peerId} left`);
-  pickMediaServer(room).send({ type: "leave", room, peer: peerId });
+  forget(client);
+  // If the coordinator cannot be reached right now, it learns of this from
+  // the list of peers it is sent when the link is back.
+  coordinator.send({ type: "leave", room, peer: peerId });
 }
 
-function relayToMedia(
-  client: Client,
-  message: Extract<BrowserMessage, { type: "answer" | "candidate" }>,
-): void {
+function forget(client: Client): void {
+  if (client.peerId !== null) peers.delete(client.peerId);
+  client.room = null;
+  client.peerId = null;
+}
+
+function relay(client: Client, message: Extract<BrowserMessage, { type: "answer" | "candidate" }>): void {
   const { room, peerId } = client;
   if (room === null || peerId === null) {
     sendError(client, "not-joined", "Join a room first.");
     return;
   }
 
-  const link = pickMediaServer(room);
-  if (message.type === "answer" && typeof message.sdp === "string") {
-    link.send({ type: "answer", room, peer: peerId, sdp: message.sdp });
+  if (message.type === "answer" && typeof message.node === "string" && typeof message.sdp === "string") {
+    coordinator.send({ type: "answer", room, peer: peerId, node: message.node, sdp: message.sdp });
   } else if (
     message.type === "candidate" &&
+    typeof message.node === "string" &&
     typeof message.candidate === "string" &&
     typeof message.mid === "string"
   ) {
-    link.send({ type: "candidate", room, peer: peerId, candidate: message.candidate, mid: message.mid });
+    coordinator.send({
+      type: "candidate",
+      room,
+      peer: peerId,
+      node: message.node,
+      candidate: message.candidate,
+      mid: message.mid,
+    });
   } else {
     sendError(client, "bad-message", "That message is missing a field.");
   }
 }
 
-// ---- Events from the media server ----------------------------------------------
+// ---- Messages from the coordinator ---------------------------------------------
 
-function handleMediaEvent(event: Exclude<MediaEvent, { type: "hello" }>): void {
-  const client = rooms.get(event.room)?.get(event.peer);
+function handleCoordinatorMessage(envelope: ToPeer): void {
+  if (envelope.type !== "to-peer") return;
+
+  const client = peers.get(envelope.peer);
   if (!client) return; // about a peer that has already left
 
-  switch (event.type) {
-    case "offer":
-      send(client, { type: "offer", sdp: event.sdp });
-      return;
-    case "candidate":
-      send(client, { type: "candidate", candidate: event.candidate, mid: event.mid });
-      return;
-    case "state":
-      console.log(`room=${event.room} peer=${event.peer} media connection ${event.state}`);
-      return;
-    case "error":
-      sendError(client, "media-error", `The media server reported a problem: ${event.message}`);
-      return;
-  }
-}
-
-// The media server went away, and its calls with it. Tell everyone and forget
-// the rooms. There is no media server left to send "leave" to.
-function handleMediaDown(): void {
-  for (const members of rooms.values()) {
-    for (const client of members.values()) {
-      client.room = null;
-      client.peerId = null;
-      sendError(client, "media-lost", "The media server stopped. The call has ended.");
-    }
-  }
-  rooms.clear();
+  if (envelope.final) forget(client);
+  send(client, envelope.message);
 }
 
 // ---- Servers --------------------------------------------------------------------
@@ -202,9 +168,9 @@ function handleMediaDown(): void {
 const http = createServer((request, response) => {
   // Docker uses this to know when signaling is ready to take calls.
   if (request.url === "/healthz") {
-    const up = media.isUp();
+    const up = coordinator.isUp();
     response.writeHead(up ? 200 : 503, { "content-type": "application/json" });
-    response.end(JSON.stringify({ ok: up, node: media.nodeId() }));
+    response.end(JSON.stringify({ ok: up }));
     return;
   }
   response.writeHead(404).end();
@@ -236,7 +202,7 @@ wss.on("connection", (socket) => {
 });
 
 http.listen(PORT, () => {
-  console.log(`signaling listening on port ${PORT}, media server at ${MEDIA_SERVER_URL}`);
+  console.log(`signaling listening on port ${PORT}, coordinator at ${COORDINATOR_URL}`);
 });
 
 // Docker stops a container with SIGTERM. Without this, Node ignores it when

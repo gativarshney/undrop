@@ -1,50 +1,48 @@
-// Every message that crosses a process boundary is described here.
-// The same list, with examples, is in docs/PROTOCOL.md.
+// The messages signaling itself reads or writes are described here.
+// The full list, with examples, is in docs/PROTOCOL.md.
 
 // ---- Browser -> signaling -------------------------------------------------
 
 export type BrowserMessage =
   | { type: "join"; room: string }
-  | { type: "answer"; sdp: string }
-  | { type: "candidate"; candidate: string; mid: string }
+  // `node` names the media server whose offer is being answered.
+  | { type: "answer"; node: string; sdp: string }
+  | { type: "candidate"; node: string; candidate: string; mid: string }
   | { type: "leave" };
 
 // ---- Signaling -> browser -------------------------------------------------
+//
+// Most of what a browser is told is written by the coordinator, and signaling
+// passes it on without looking inside (see ToPeer below). These two are the
+// only messages signaling writes by itself.
 
-export type ErrorCode =
-  | "bad-message"
-  | "bad-room"
-  | "already-joined"
-  | "not-joined"
-  | "room-full"
-  | "media-unavailable"
-  | "media-lost"
-  | "media-error";
+export type ErrorCode = "bad-message" | "bad-room" | "already-joined" | "not-joined" | "unavailable";
 
-export type ServerMessage =
-  // `node` is the ID of the media server that carries this call.
-  // `others` is how many people were already in the room (0 or 1).
-  | { type: "joined"; room: string; peerId: string; node: string; others: number }
-  | { type: "offer"; sdp: string }
-  | { type: "candidate"; candidate: string; mid: string }
-  | { type: "peer-joined" }
-  | { type: "peer-left" }
-  | { type: "left" }
-  | { type: "error"; code: ErrorCode; message: string };
+export type OwnMessage = { type: "left" } | { type: "error"; code: ErrorCode; message: string };
 
-// ---- Signaling -> media server (the control link) -------------------------
+// ---- Signaling -> coordinator ---------------------------------------------
 
-export type MediaRequest =
+// One peer in one room. Signaling makes a new peer ID for every join.
+export interface PeerRef {
+  room: string;
+  peer: string;
+}
+
+export type CoordinatorRequest =
+  // Sent first on every new connection: every peer signaling still holds.
+  | { type: "hello"; peers: PeerRef[] }
   | { type: "join"; room: string; peer: string }
-  | { type: "answer"; room: string; peer: string; sdp: string }
-  | { type: "candidate"; room: string; peer: string; candidate: string; mid: string }
+  | { type: "answer"; room: string; peer: string; node: string; sdp: string }
+  | { type: "candidate"; room: string; peer: string; node: string; candidate: string; mid: string }
   | { type: "leave"; room: string; peer: string };
 
-// ---- Media server -> signaling --------------------------------------------
+// ---- Coordinator -> signaling ---------------------------------------------
 
-export type MediaEvent =
-  | { type: "hello"; node: string }
-  | { type: "offer"; room: string; peer: string; sdp: string }
-  | { type: "candidate"; room: string; peer: string; candidate: string; mid: string }
-  | { type: "state"; room: string; peer: string; state: string }
-  | { type: "error"; room: string; peer: string; message: string };
+// "Give this message to this peer's browser." With `final`, the peer is no
+// longer in a room and signaling forgets it.
+export interface ToPeer {
+  type: "to-peer";
+  peer: string;
+  message: object;
+  final?: boolean;
+}

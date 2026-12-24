@@ -1,37 +1,97 @@
-# Undrop, Phase 1: one media server, one signaling server, one web page.
+# Undrop: three media servers, a coordinator with its state in Redis, a
+# signaling server and one web page.
 #
 #   docker compose up --build        start everything
-#   docker compose run --rm tests    run the automated test
+#   docker compose run --rm tests    run the automated tests
 #   docker compose down -v           stop and remove everything
 #
-# Only two ports are published, both on 127.0.0.1 so that nothing is reachable
-# from other machines on the network:
-#   8080/tcp   the page and the signaling WebSocket (http://localhost:8080)
-#   40000/udp  audio packets to and from the media server
+# Only these ports are published, all on 127.0.0.1 so that nothing is
+# reachable from other machines on the network:
+#   8080/tcp                 the page and the signaling WebSocket
+#   40001, 40002, 40003/udp  audio packets, one port per media server
 
 name: undrop
 
+# What the three media servers have in common. They run the same image and
+# differ only in their name and their UDP port.
+x-media-server: &media-server
+  build: ./media-server
+  image: undrop-media-server
+  # A media server that stops is started again by Docker.
+  restart: unless-stopped
+
 services:
-  media-server:
-    build: ./media-server
+  media-1:
+    <<: *media-server
     environment:
       NODE_ID: media-1
-      CONTROL_PORT: "9000"
-      MEDIA_PORT: "40000"
+      MEDIA_PORT: "40001"
       # Extra addresses the media server tells browsers to try. 127.0.0.1 is
       # for a browser on this machine, which reaches the port published below.
       ADVERTISED_IPS: ${ADVERTISED_IPS:-127.0.0.1}
     ports:
-      - "127.0.0.1:40000:40000/udp"
+      - "127.0.0.1:40001:40001/udp"
+
+  media-2:
+    <<: *media-server
+    environment:
+      NODE_ID: media-2
+      MEDIA_PORT: "40002"
+      ADVERTISED_IPS: ${ADVERTISED_IPS:-127.0.0.1}
+    ports:
+      - "127.0.0.1:40002:40002/udp"
+
+  media-3:
+    <<: *media-server
+    environment:
+      NODE_ID: media-3
+      MEDIA_PORT: "40003"
+      ADVERTISED_IPS: ${ADVERTISED_IPS:-127.0.0.1}
+    ports:
+      - "127.0.0.1:40003:40003/udp"
+
+  # Holds the state of every running call, so it outlives the coordinator.
+  # Nothing is written to disk: a restart of Redis itself starts empty.
+  redis:
+    image: redis:8.12-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  coordinator:
+    build: ./coordinator
+    environment:
+      PORT: "8082"
+      REDIS_URL: redis://redis:6379
+      MEDIA_NODES: media-1=ws://media-1:9000,media-2=ws://media-2:9000,media-3=ws://media-3:9000
+    depends_on:
+      redis:
+        condition: service_healthy
+      media-1:
+        condition: service_started
+      media-2:
+        condition: service_started
+      media-3:
+        condition: service_started
+    # Healthy only once all three media servers are connected.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8082/state').then(r => r.json()).then(s => process.exit(s.nodes.every(n => n.up) ? 0 : 1), () => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
   signaling:
     build: ./signaling
     environment:
       PORT: "8081"
-      MEDIA_SERVER_URL: ws://media-server:9000
+      COORDINATOR_URL: ws://coordinator:8082/signaling
     depends_on:
-      - media-server
-    # Healthy only once it has a working link to the media server.
+      coordinator:
+        condition: service_healthy
+    # Healthy only once it has a working link to the coordinator.
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 2s
@@ -52,8 +112,9 @@ services:
       timeout: 3s
       retries: 30
 
-  # The automated test. It has a profile, so "docker compose up" leaves it
-  # alone. "docker compose run --rm tests" starts it and what it depends on.
+  # The automated tests. They have a profile, so "docker compose up" leaves
+  # them alone. "docker compose run --rm tests" starts them and what they
+  # depend on.
   tests:
     profiles: ["test"]
     build: ./tests
@@ -64,6 +125,9 @@ services:
     network_mode: "service:web"
     environment:
       BASE_URL: http://localhost:8080
+    volumes:
+      # Lets a test restart or stop another container, the way a crash would.
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       web:
         condition: service_healthy

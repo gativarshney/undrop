@@ -17,8 +17,9 @@ export interface CallHandlers {
 // What signaling sends us. The full list is in docs/PROTOCOL.md.
 type ServerMessage =
   | { type: "joined"; room: string; peerId: string; node: string; others: number }
-  | { type: "offer"; sdp: string }
-  | { type: "candidate"; candidate: string; mid: string }
+  // `node` is the media server the offer or candidate comes from.
+  | { type: "offer"; node: string; sdp: string }
+  | { type: "candidate"; node: string; candidate: string; mid: string }
   | { type: "peer-joined" }
   | { type: "peer-left" }
   | { type: "left" }
@@ -106,7 +107,7 @@ export class Call {
         this.handlers.onJoined(message.room, message.node);
         return;
       case "offer":
-        await this.acceptOffer(message.sdp);
+        await this.acceptOffer(message.node, message.sdp);
         return;
       case "candidate":
         await this.addCandidate({ candidate: message.candidate, sdpMid: message.mid });
@@ -128,7 +129,7 @@ export class Call {
   }
 
   // The media server always makes the offer. We answer it.
-  private async acceptOffer(sdp: string): Promise<void> {
+  private async acceptOffer(node: string, sdp: string): Promise<void> {
     // One offer per join. A second one would be a server bug, not a new call.
     if (!this.localAudio || this.connection) return;
 
@@ -145,6 +146,7 @@ export class Call {
       if (event.candidate?.candidate) {
         this.send({
           type: "candidate",
+          node,
           candidate: event.candidate.candidate,
           mid: event.candidate.sdpMid ?? "audio",
         });
@@ -170,7 +172,8 @@ export class Call {
 
     const answer = await connection.createAnswer();
     await connection.setLocalDescription(answer);
-    this.send({ type: "answer", sdp: answer.sdp ?? "" });
+    // The answer names the media server it is for.
+    this.send({ type: "answer", node, sdp: answer.sdp ?? "" });
 
     const waiting = this.waitingCandidates;
     this.waitingCandidates = [];

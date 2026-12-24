@@ -2,7 +2,7 @@
   "name": "undrop-signaling",
   "version": "0.1.0",
   "private": true,
-  "description": "Signaling server for Undrop: relays call setup messages between browsers and the media server.",
+  "description": "Signaling server for Undrop: the door for browsers, passes call setup messages between them and the coordinator.",
   "license": "MIT",
   "scripts": {
     "build": "tsc -p tsconfig.json",

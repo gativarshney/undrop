@@ -1,0 +1,141 @@
+import { createServer } from "node:http";
+import { WebSocket, WebSocketServer } from "ws";
+import { Coordinator, type Deliver } from "./coordinator";
+import { MediaNode } from "./media-node";
+import type { SignalingRequest, ToPeer } from "./protocol";
+import { RedisStore } from "./store";
+
+const PORT = Number(process.env.PORT ?? 8082);
+const REDIS_URL = process.env.REDIS_URL ?? "redis://redis:6379";
+// The media servers, as "id=address" pairs separated by commas.
+const MEDIA_NODES = process.env.MEDIA_NODES ?? "media-1=ws://media-1:9000";
+
+// ---- One thing at a time ------------------------------------------------------
+//
+// Messages arrive from signaling and from every media server at any moment,
+// and handling one can involve waiting for Redis. Each is put in this queue
+// and handled only when the one before it is completely done. The decisions
+// in coordinator.ts can then be read as if nothing else ever happens in
+// between.
+
+let work: Promise<void> = Promise.resolve();
+
+function enqueue(task: () => Promise<void> | void): void {
+  work = work.then(task).catch((error) => console.error("a task failed:", error));
+}
+
+// ---- Wiring ---------------------------------------------------------------------
+
+// The one connection from signaling, or null while there is none.
+let signaling: WebSocket | null = null;
+
+const deliver: Deliver = (peer, message, final) => {
+  if (signaling?.readyState !== WebSocket.OPEN) return;
+  const envelope: ToPeer = { type: "to-peer", peer, message, final };
+  signaling.send(JSON.stringify(envelope));
+};
+
+const store = new RedisStore(REDIS_URL);
+const nodes = new Map<string, MediaNode>();
+const coordinator = new Coordinator(store, nodes, deliver);
+
+function handleSignaling(request: SignalingRequest): Promise<void> | void {
+  switch (request.type) {
+    case "hello":
+      return coordinator.signalingHello(request.peers);
+    case "join":
+      return coordinator.join(request.room, request.peer);
+    case "leave":
+      return coordinator.leave(request.peer);
+    case "answer":
+      return coordinator.answer(request.peer, request.node, request.sdp);
+    case "candidate":
+      return coordinator.candidate(request.peer, request.node, request.candidate, request.mid);
+  }
+}
+
+// ---- Servers ----------------------------------------------------------------------
+
+const http = createServer((request, response) => {
+  const url = new URL(request.url ?? "/", "http://coordinator");
+
+  if (url.pathname === "/healthz") {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  // The media servers and how busy they are. With "?room=name", also which
+  // media server carries that room.
+  if (url.pathname === "/state") {
+    response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    response.end(JSON.stringify(coordinator.snapshot(url.searchParams.get("room"))));
+    return;
+  }
+  response.writeHead(404).end();
+});
+
+// Signaling connects here. Only one connection is used: a new one replaces
+// the old one.
+const wss = new WebSocketServer({ server: http, path: "/signaling" });
+
+wss.on("connection", (socket) => {
+  signaling?.close();
+  signaling = socket;
+  console.log("signaling connected");
+
+  socket.on("message", (data) => {
+    let request: SignalingRequest;
+    try {
+      request = JSON.parse(data.toString()) as SignalingRequest;
+    } catch {
+      console.error("ignored a message from signaling that is not JSON");
+      return;
+    }
+    enqueue(() => handleSignaling(request));
+  });
+  socket.on("error", (error) => console.error(`signaling socket error: ${error.message}`));
+  socket.on("close", () => {
+    if (signaling !== socket) return;
+    signaling = null;
+    // The calls stay. Signaling says who is still there when it is back.
+    console.log("signaling disconnected");
+  });
+});
+
+async function main(): Promise<void> {
+  // Nothing is decided before the calls of an earlier run have been read
+  // back. Until then no port is open, so nobody can ask.
+  await store.connect();
+  const found = await coordinator.load();
+  console.log(`state loaded from ${REDIS_URL}: ${found} running call(s)`);
+
+  for (const entry of MEDIA_NODES.split(",")) {
+    const separator = entry.indexOf("=");
+    const id = entry.slice(0, separator).trim();
+    const url = entry.slice(separator + 1).trim();
+    if (separator < 1 || !url) throw new Error(`MEDIA_NODES entry "${entry}" is not "id=address"`);
+
+    nodes.set(
+      id,
+      new MediaNode(id, url, {
+        onHello: (peers) => enqueue(() => coordinator.nodeHello(id, peers)),
+        onEvent: (event) => enqueue(() => coordinator.nodeEvent(id, event)),
+        onDown: () => enqueue(() => coordinator.nodeDown(id)),
+      }),
+    );
+  }
+
+  http.listen(PORT, () => {
+    console.log(`coordinator listening on port ${PORT}, media servers: ${[...nodes.keys()].join(", ")}`);
+  });
+}
+
+main().catch((error) => {
+  console.error("fatal:", error);
+  process.exit(1);
+});
+
+// Docker stops a container with SIGTERM. Without this, Node ignores it when
+// it runs as the first process in the container and the stop takes 10 seconds.
+process.on("SIGTERM", () => process.exit(0));
+process.on("SIGINT", () => process.exit(0));
