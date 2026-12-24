@@ -22,7 +22,7 @@
     <header class="masthead">
       <h1 class="wordmark">Undrop</h1>
       <p class="tagline">Calls that don't drop when the server does.</p>
-      <p class="lead">Undrop is a small voice-calling system. The goal: if the server carrying your call crashes, another server takes over and you keep talking. That works now: the call moves by itself, and the silence in between was measured. A faster way to move it is being built next.</p>
+      <p class="lead">Undrop is a small voice-calling system. If the server carrying your call crashes, another server takes over and you keep talking. Every call keeps a second connection ready on another server, so there is almost nothing to wait for. How long the silence is, with and without that second connection, was measured.</p>
     </header>
 
     <main>
@@ -145,8 +145,10 @@
         <h2 id="today-heading">What it does today</h2>
         <div class="band-body">
           <p>Two people open the page, type the same room name, and talk. Each person's voice goes to one of Undrop's own media servers, which passes it on to the other person.</p>
-          <p>There are three media servers. A fourth program, the coordinator, decides which one carries each new call and always picks the least busy. It writes down where every call is, in a small database called Redis.</p>
-          <p>Every media server tells the coordinator "I am alive" four times a second. If one crashes, or freezes and goes quiet for a full second, the coordinator moves its calls to another server. Both browsers drop the dead connection and build a new one. Nobody has to press anything, and the call goes on after a short silence.</p>
+          <p>There are three media servers. A fourth program, the coordinator, decides which ones work for each new call and always picks the least busy. It writes down where every call is, in a small database called Redis.</p>
+          <p>Every call gets two of the three servers. One carries the call. The other is a standby: each browser has a second, complete connection to it and sends its voice to both. Only one of the two is played.</p>
+          <p>Every media server tells the coordinator "I am alive" four times a second. If the server carrying a call crashes, the coordinator says so at once and both browsers play the standby's audio instead. If it freezes and only goes quiet, a browser does not wait to be told: after a tenth of a second without audio from one server, while the other keeps delivering, it switches by itself. Then the call is given a new standby, so it can survive the next failure too.</p>
+          <p>The standby can be switched off with a box on the page. Then the older way is used: after the failure each browser builds a new connection to another server. That also works, with a longer silence.</p>
           <p>The coordinator itself can also crash and start again in the middle of a call. Nobody in the call notices, and the new coordinator knows every call the old one placed.</p>
           <p>On your own computer, the page has a button that crashes the server carrying your call, for real, so you can watch this happen.</p>
         </div>
@@ -155,19 +157,21 @@
       <section class="band" id="measured" aria-labelledby="measured-heading">
         <h2 id="measured-heading">What was measured</h2>
         <div class="band-body band-body-wide">
-          <p class="band-intro">Two browsers are in a call. The server carrying it is made to fail, 30 times in each of two ways. Each browser reports how long no sound arrived: from the last piece of audio over the old server to the first piece over the new one.</p>
+          <p class="band-intro">Two browsers are in a call. The server carrying it is made to fail, 30 times in each of two ways, once without a standby and once with one. Each browser reports how long it had no sound to play.</p>
           <table class="results">
             <caption>Silence when the server fails, in thousandths of a second</caption>
             <thead>
-              <tr><th scope="col">How the server failed</th><th scope="col">Shortest</th><th scope="col">Typical</th><th scope="col">Longest</th></tr>
+              <tr><th scope="col">How the server failed</th><th scope="col">Without a standby, typical</th><th scope="col">Longest</th><th scope="col">With a standby, typical</th><th scope="col">Longest</th></tr>
             </thead>
             <tbody>
-              <tr><th scope="row">It crashed</th><td>150</td><td>180</td><td>230</td></tr>
-              <tr><th scope="row">It froze</th><td>909</td><td>1140</td><td>1199</td></tr>
+              <tr><th scope="row">It crashed</th><td>211</td><td>615</td><td>20</td><td>56</td></tr>
+              <tr><th scope="row">It froze</th><td>1060</td><td>1220</td><td>130</td><td>160</td></tr>
             </tbody>
           </table>
-          <p>A crash is noticed almost at once, because a dead program's connections close. Nearly all of that silence is the time to build the new connection, about 160 thousandths of a second. A frozen server closes nothing, so it is only noticed when it has been quiet for a full second. That wait is most of the second row.</p>
-          <p class="caveat">Read these with care. Everything ran on one computer, where a message between two parts takes almost no time. Across the internet, building a new connection takes longer, so these numbers are a lower limit and not a promise. One call was measured at a time. It is the gap in the arriving audio, which is not exactly what an ear hears. "Typical" is the middle value of 60.</p>
+          <p>Without a standby, a new connection has to be built after the failure. That takes about 188 thousandths of a second here. A frozen server is worse, because it closes nothing: the coordinator only gives up on it after a full second of quiet, and all of that is silence.</p>
+          <p>With a standby, nothing is built. After a crash the browser is told and switches. Audio comes in pieces 20 thousandths of a second apart, so a silence that short means that not one piece was missing. After a freeze the browser switches by itself once one server has been quiet for a tenth of a second.</p>
+          <p>The price: each browser sends and receives its audio twice, about 71 instead of 35 kilobits per second, and two servers work for one call.</p>
+          <p class="caveat">Read these with care. Everything ran on one computer, where a message between two parts takes almost no time. Across the internet, building a new connection takes longer, so the numbers without a standby are a lower limit and not a promise. The numbers with a standby should depend less on the network, but that was not measured. One call was measured at a time. It is the gap in the arriving audio, which is not exactly what an ear hears. "Typical" is the middle value of 60.</p>
           <p><a href="https://github.com/gativarshney/undrop/blob/main/docs/RESULTS.md">Every number, and how to repeat the measurement</a></p>
         </div>
       </section>
@@ -175,7 +179,7 @@
       <section class="band" id="checked" aria-labelledby="checked-heading">
         <h2 id="checked-heading">How it was checked</h2>
         <div class="band-body band-body-wide">
-          <p class="band-intro">A test program opens real browsers, gives each one a fake microphone that beeps, and puts them in rooms. Then it reads each browser's own counters. For the last five checks it breaks real parts of the system while people are talking.</p>
+          <p class="band-intro">A test program opens real browsers, gives each one a fake microphone that beeps, and puts them in rooms. Then it reads each browser's own counters. For seven of the checks it breaks real parts of the system while people are talking.</p>
           <ul class="checks">
             <li>Two people hear each other for 10 seconds. Sound must arrive in every single second, and it must not be silence.</li>
             <li>One person leaves and comes back. While alone, the other hears nothing. After the return, sound flows again.</li>
@@ -184,12 +188,16 @@
             <li>Someone refuses the microphone. The page says so and can be used again.</li>
             <li>Three calls at once land on three different media servers, and sound flows through all three.</li>
             <li>The coordinator is killed and started again during a call. Sound arrives in every second of it, and the new coordinator still knows the call.</li>
-            <li>A media server is crashed during a call, with the button on the page. The call moves to another server by itself and sound flows again. A second call on another server never loses a second.</li>
-            <li>A media server is frozen during a call, so that it closes nothing and only goes quiet. The call moves. When the frozen server wakes up, it lets go of the call and disturbs nobody.</li>
+            <li>Without a standby, a media server is crashed during a call, with the button on the page. The call moves to another server by itself and sound flows again. A second call on another server never loses a second.</li>
+            <li>Without a standby, a media server is frozen during a call, so that it closes nothing and only goes quiet. The call moves. When the frozen server wakes up, it lets go of the call and disturbs nobody.</li>
             <li>The last running media server is killed. With nowhere to move to, the call ends and both people are told why.</li>
+            <li>A call with a standby: both people are connected to two servers, the standby is ready, and each page plays the server that carries the call.</li>
+            <li>The server carrying a call with a standby is crashed. The standby takes over, and sound arrives in every single second across the crash. Then that server is crashed too, and the third one takes over.</li>
+            <li>The server carrying a call is frozen. Each browser switches to the standby by itself, before the coordinator can know.</li>
+            <li>The standby of a call is killed. The call is not disturbed, and it gets a new standby.</li>
           </ul>
-          <p class="proof">Last full run: 24 December 2026. All 10 checks passed, 3 times in a row. Before each run everything was wiped and started fresh.</p>
-          <p class="caveat">The checks found real faults. Killing the coordinator made two of the three media servers crash with it. That is fixed, and the check now watches for it. The system has not been tried yet with two real people and real microphones, across a real network, or in any browser other than Chromium.</p>
+          <p class="proof">Last full run: 24 December 2026. All 14 checks passed, 3 times in a row. Before each run everything was wiped and started fresh.</p>
+          <p class="caveat">The checks found real faults. Killing the coordinator made two of the three media servers crash with it. And the measurement found one the checks had missed: a page could end up playing the standby's audio without knowing it, so a later failure was handled wrongly. Both are fixed, and the checks now watch for them. The system has not been tried yet with two real people and real microphones, across a real network, or in any browser other than Chromium.</p>
           <p><a href="https://github.com/gativarshney/undrop/tree/main/tests">Read the tests on GitHub</a></p>
         </div>
       </section>
@@ -198,10 +206,11 @@
         <h2 id="missing-heading">Not built yet</h2>
         <div class="band-body band-body-wide">
           <ul class="checks checks-open">
-            <li>The warm second line: a spare connection that is already open when the server fails. It should make the silence shorter. That is a guess until it is measured.</li>
-            <li>Measurements across a real network, and with many calls at once.</li>
+            <li>A public server for the page at undrop.vercel.app. The setup for one is written and was tried on one computer, but no public machine is running. Until there is one, that page shows a drawing, and the real system runs on your own computer.</li>
+            <li>Measurements across a real network, with many calls at once, or with video, where sending everything twice costs much more.</li>
             <li>Surviving the loss of the signaling server, or of a person's own internet connection. Only failing media servers and a failing coordinator are handled.</li>
-            <li>A public server for the page at undrop.vercel.app. Until there is one, that page shows a drawing, and the real system runs on your own computer.</li>
+            <li>A way in for people whose network blocks the audio ports. Undrop has no relay for them.</li>
+            <li>A record of what happened to each call, a tool that breaks things on a schedule, and dashboards.</li>
           </ul>
         </div>
       </section>
@@ -242,7 +251,7 @@
           <ol class="sequence">
             <li>
               <h3>Several media servers run side by side</h3>
-              <p>One of them carries your call. The others are healthy and ready.</p>
+              <p>One of them carries your call. A second one stands by: your browser is connected to it too.</p>
             </li>
             <li>
               <h3>A coordinator keeps checking them</h3>
@@ -254,7 +263,7 @@
             </li>
             <li>
               <h3>The call moves</h3>
-              <p>When a server dies, the coordinator hands its calls to a healthy one and the browsers send their audio there instead.</p>
+              <p>When a server dies, the coordinator hands its calls to their standby, which both browsers are already connected to. Without a standby, the browsers build a new connection to a healthy server.</p>
             </li>
           </ol>
         </div>
@@ -263,7 +272,7 @@
       <section class="band" aria-labelledby="recover-heading">
         <h2 id="recover-heading">Two ways to recover</h2>
         <div class="band-body band-body-wide">
-          <p class="band-intro">Moving a call takes time, and during that time nobody hears anything. Undrop builds two ways of moving it and compares them. The first one works and is measured. The second one is next.</p>
+          <p class="band-intro">Moving a call takes time, and during that time nobody hears anything. Undrop builds two ways of moving it and compares them. Both work, and both are measured.</p>
 
           <div class="ways">
             <section class="way" aria-labelledby="cold-heading">
@@ -278,16 +287,16 @@
             </section>
 
             <section class="way" aria-labelledby="warm-heading">
-              <h3 id="warm-heading">Warm second line</h3>
+              <h3 id="warm-heading">Warm standby</h3>
               <p>Each browser quietly keeps a second connection open to a different server. Voice audio is small, so the spare line is cheap.</p>
-              <ol class="track track-warm" aria-label="Steps with a warm second line">
+              <ol class="track track-warm" aria-label="Steps with a warm standby">
                 <li class="quiet">Crash noticed</li>
                 <li class="sound">Switch to the line that is already open. Audio is back</li>
               </ol>
             </section>
           </div>
 
-          <p class="caveat">The blocks show how many steps happen in silence, not how long they take. Cold reconnect is built, and its measured times are above. The warm second line is a design guess that has not been tested. It will be measured the same way and reported here.</p>
+          <p class="caveat">The blocks show how many steps happen in silence, not how long they take. The measured times of both are above.</p>
         </div>
       </section>
 
@@ -347,9 +356,13 @@
               <p>Crash detection and cold reconnect, measured.</p>
               <span class="state">Done and measured</span>
             </li>
-            <li class="current">
-              <p>The warm second line, measured against cold reconnect.</p>
-              <span class="state">In progress</span>
+            <li class="done">
+              <p>A warm standby for every call, measured against cold reconnect.</p>
+              <span class="state">Done and measured</span>
+            </li>
+            <li>
+              <p>A public server, so that this page works for everyone.</p>
+              <span class="state">Prepared, not running</span>
             </li>
             <li>
               <p>The chaos tool, the Kafka record, and live dashboards.</p>
