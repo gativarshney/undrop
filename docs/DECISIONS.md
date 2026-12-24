@@ -300,3 +300,15 @@ was rejected, and why. Newest entries are at the bottom of each section.
 - **Rejected:** fixed sleeps.
 - **Why:** the stack is ready exactly when `docker compose up --wait`
   returns, on a fast or a slow machine.
+
+### 2026-12-24: A failed microphone request ends the join cleanly
+
+- **Chosen:** `Call` keeps one flag, `active`, that is true from the start of
+  `join()` until `end()` has cleaned up. Every way a join can fail goes
+  through `end()`, which always tells the page.
+- **Rejected:** working out "was there a call?" from whether the socket or
+  the microphone stream exists.
+- **Why:** the first version did the second thing. If the microphone could
+  not be opened, neither existed yet, so the page was never told and stayed
+  on "Asking for the microphone" with Join switched off. The automated test
+  found it. There is now a test for a refused microphone.

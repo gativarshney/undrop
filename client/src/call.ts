@@ -31,6 +31,9 @@ export class Call {
   private toneContext: AudioContext | null = null;
   private othersInRoom = 0;
 
+  // True from the moment join() starts until end() has cleaned up.
+  private active = false;
+
   // Candidates can arrive before the offer has been applied. They wait here.
   private waitingCandidates: RTCIceCandidateInit[] = [];
 
@@ -46,13 +49,14 @@ export class Call {
   }
 
   async join(room: string, source: AudioSource): Promise<void> {
-    if (this.socket) return;
+    if (this.active) return;
+    this.active = true;
 
     try {
       this.handlers.onStatus(source === "tone" ? "Starting test tone" : "Asking for the microphone");
       this.localAudio = source === "tone" ? this.startTone() : await this.openMicrophone();
-    } catch {
-      this.end("The microphone could not be used. Allow it in the browser and try again.");
+    } catch (error) {
+      this.end(describe(error));
       return;
     }
 
@@ -190,7 +194,19 @@ export class Call {
   }
 
   private async openMicrophone(): Promise<MediaStream> {
-    return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    // Browsers only offer the microphone to pages on https or on localhost.
+    // On any other address navigator.mediaDevices does not exist at all.
+    if (!navigator.mediaDevices) {
+      throw new Error(
+        "This browser only allows the microphone on https or on http://localhost. " +
+          "Open the page as http://localhost:8080.",
+      );
+    }
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    } catch {
+      throw new Error("The microphone could not be used. Allow it in the browser and try again.");
+    }
   }
 
   // A steady quiet tone, for checking a call without a microphone.
@@ -215,7 +231,8 @@ export class Call {
 
   // Releases everything. Safe to call more than once.
   private end(problem: string | null): void {
-    const wasActive = this.socket !== null || this.localAudio !== null;
+    if (!this.active) return;
+    this.active = false;
 
     const socket = this.socket;
     this.socket = null; // set first, so socket.onclose knows this was us
@@ -232,7 +249,7 @@ export class Call {
     this.waitingCandidates = [];
     this.othersInRoom = 0;
 
-    if (wasActive) this.handlers.onEnded(problem);
+    this.handlers.onEnded(problem);
   }
 }
 
