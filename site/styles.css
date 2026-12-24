@@ -40,9 +40,18 @@ body {
 
 h1,
 h2,
+h3,
 p,
-figure {
+figure,
+ol,
+dl,
+dd {
   margin: 0;
+}
+
+ol {
+  padding: 0;
+  list-style: none;
 }
 
 .page {
@@ -60,7 +69,7 @@ figure {
 .wordmark {
   margin-left: -0.04em;
   font-family: var(--display);
-  font-size: clamp(4.5rem, 20vw, 16rem);
+  font-size: clamp(4.5rem, 20vw, 14rem);
   font-weight: 600;
   font-stretch: 85%;
   line-height: 0.82;
@@ -75,10 +84,21 @@ figure {
   text-wrap: balance;
 }
 
-/* Failover diagram */
+.lead {
+  max-width: 38rem;
+  margin-top: 1rem;
+  color: var(--mute);
+  font-size: 1.125rem;
+}
 
-.failover {
-  margin: clamp(3.5rem, 9vw, 7rem) 0;
+/* Stage: the diagram and its controls */
+
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, 40rem) minmax(15rem, 1fr);
+  align-items: center;
+  gap: clamp(2rem, 6vw, 5rem);
+  margin: clamp(3rem, 8vw, 6rem) 0;
 }
 
 .failover-diagram {
@@ -114,48 +134,59 @@ figure {
   opacity: 0;
 }
 
+.letter {
+  fill: var(--mute);
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
 .ends circle {
   fill: var(--text);
 }
 
-/* Still frame, shown when motion is reduced: the first server is dark
-   and the call is running through the second. */
+/* Still frame, shown when there is no script and motion is reduced:
+   server A is dark and the call is running through server B. */
 
 .line.s2 {
   opacity: 1;
 }
 
-.server.s1 {
+.s1 .server {
   fill: var(--ink-raised);
   stroke: var(--rule);
 }
 
-.server.s2 {
+.s1 .letter {
+  fill: var(--rule);
+}
+
+.s2 .server {
   fill: var(--signal);
   stroke: var(--signal);
 }
 
-.halo.s2 {
+.s2 .letter {
+  fill: var(--ink);
+}
+
+.s2 .halo {
   opacity: 0.16;
 }
 
 .failover-ends {
   display: flex;
   justify-content: space-between;
-  margin-top: 0.25rem;
+  margin-top: 0.5rem;
   color: var(--mute);
   font-size: 0.9375rem;
 }
 
-.failover figcaption {
-  max-width: 34rem;
-  margin-top: 1.5rem;
-  color: var(--mute);
-}
-
-/* Each server carries the call for a third of the cycle, goes dark,
-   then comes back as a standby. The offsets start the loop with all
-   three servers up. */
+/* Without the script, the diagram loops by itself. Each server carries
+   the call for a third of the cycle, goes dark, then comes back as a
+   standby. The offsets start the loop with all three servers up. */
 
 @media (prefers-reduced-motion: no-preference) {
   .s1 { --at: -3.3s; }
@@ -172,6 +203,10 @@ figure {
 
   .halo {
     animation: carry-halo var(--cycle) linear var(--at) infinite;
+  }
+
+  .letter {
+    animation: carry-letter var(--cycle) linear var(--at) infinite;
   }
 }
 
@@ -236,34 +271,352 @@ figure {
   }
 }
 
-/* Details */
-
-.details {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: clamp(2.5rem, 7vw, 6rem);
+@keyframes carry-letter {
+  0%,
+  2% {
+    fill: var(--mute);
+  }
+  4.5%,
+  33.3% {
+    fill: var(--ink);
+  }
+  34.6%,
+  50% {
+    fill: var(--rule);
+  }
+  55%,
+  100% {
+    fill: var(--mute);
+  }
 }
 
-.details h2 {
-  margin-bottom: 0.75rem;
+/* With the script, the loop stops and the reader drives the diagram.
+   Each server and each line shows the state the script gives it. */
+
+.is-interactive .line,
+.is-interactive .server,
+.is-interactive .halo,
+.is-interactive .letter {
+  animation: none;
+}
+
+.is-interactive .line {
+  opacity: 0;
+  stroke-dashoffset: 1;
+  transition: opacity 0.25s linear, stroke-dashoffset 0s linear 0.25s;
+}
+
+.is-interactive .line[data-on] {
+  opacity: 1;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 0.6s ease-out;
+}
+
+.is-interactive .server,
+.is-interactive .letter,
+.is-interactive .halo,
+.is-interactive .ends circle {
+  transition: fill 0.3s linear, stroke 0.3s linear, opacity 0.3s linear;
+}
+
+.is-interactive .node .server {
+  fill: var(--ink);
+  stroke: var(--standby);
+  stroke-dasharray: none;
+}
+
+.is-interactive .node .letter {
+  fill: var(--mute);
+}
+
+.is-interactive .node .halo {
+  opacity: 0;
+}
+
+.is-interactive .node[data-state="carrying"] .server {
+  fill: var(--signal);
+  stroke: var(--signal);
+}
+
+.is-interactive .node[data-state="carrying"] .letter {
+  fill: var(--ink);
+}
+
+.is-interactive .node[data-state="carrying"] .halo {
+  opacity: 0.16;
+}
+
+.is-interactive .node[data-state="down"] .server {
+  fill: var(--ink-raised);
+  stroke: var(--rule);
+  stroke-dasharray: 3 4;
+}
+
+.is-interactive .node[data-state="down"] .letter {
+  fill: var(--rule);
+}
+
+.is-interactive[data-call="broken"] .ends circle {
+  fill: var(--standby);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-interactive .line,
+  .is-interactive .line[data-on],
+  .is-interactive .server,
+  .is-interactive .letter,
+  .is-interactive .halo,
+  .is-interactive .ends circle {
+    transition: none;
+  }
+}
+
+/* Console: what is happening, and the button that breaks things */
+
+.console-status {
+  min-height: 4.5em;
   font-family: var(--display);
-  font-size: 1.375rem;
-  font-weight: 600;
-  line-height: 1.25;
+  font-size: clamp(1.25rem, 2vw, 1.5rem);
+  line-height: 1.3;
+  text-wrap: balance;
 }
 
-.details p {
-  max-width: 38rem;
+.crash {
+  margin-top: 1.25rem;
+  padding: 0.7em 1.1em;
+  border: 1.5px solid var(--signal);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--signal);
+  font: inherit;
+  font-family: var(--display);
+  font-size: 1.0625rem;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+
+.crash:hover {
+  background: var(--signal);
+  color: var(--ink);
+}
+
+.crash:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 4px;
+}
+
+.crash[aria-disabled="true"],
+.crash[aria-disabled="true"]:hover {
+  border-color: var(--rule);
+  background: transparent;
+  color: var(--standby);
+  cursor: default;
+}
+
+.console-note {
+  max-width: 24rem;
+  margin-top: 1.25rem;
+  color: var(--mute);
+  font-size: 0.9375rem;
+}
+
+/* Bands: a heading on the left, the explanation on the right */
+
+.band {
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+  gap: clamp(1.5rem, 5vw, 5rem);
+  padding: clamp(2.75rem, 6vw, 4.5rem) 0;
+  border-top: 1px solid var(--rule);
+}
+
+.band h2 {
+  font-family: var(--display);
+  font-size: clamp(1.5rem, 2.4vw, 1.875rem);
+  font-weight: 600;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.band-body {
+  max-width: 40rem;
+}
+
+.band-body-wide {
+  max-width: 50rem;
+}
+
+.band-body > p + p {
+  margin-top: 1rem;
+}
+
+.band-intro {
+  max-width: 40rem;
+}
+
+.band h3 {
+  font-family: var(--display);
+  font-size: 1.1875rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* The four steps, a real sequence, so they are numbered */
+
+.sequence {
+  counter-reset: step;
+  display: grid;
+  gap: 1.75rem;
+}
+
+.sequence li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 2.25rem minmax(0, 1fr);
+}
+
+.sequence li::before {
+  content: counter(step);
+  grid-row: span 2;
+  color: var(--signal);
+  font-family: var(--display);
+  font-size: 1.1875rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.sequence p {
+  grid-column: 2;
+  margin-top: 0.25rem;
   color: var(--mute);
 }
 
-.about p {
+/* Two ways to recover */
+
+.ways {
+  display: grid;
+  gap: 2.25rem;
+  margin-top: 2rem;
+}
+
+.way p {
+  max-width: 40rem;
+  margin-top: 0.25rem;
+  color: var(--mute);
+}
+
+.track {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 1rem;
+}
+
+.track li {
+  display: flex;
+  align-items: center;
+  min-height: 3.75rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 3px;
+  font-size: 0.9375rem;
+  line-height: 1.3;
+}
+
+.track .quiet {
+  border: 1.5px dashed var(--standby);
+  color: var(--mute);
+}
+
+.track .sound {
+  background: var(--signal);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.track-warm .sound {
+  grid-column: span 3;
+}
+
+.caveat {
+  max-width: 40rem;
+  margin-top: 2rem;
+  padding-left: 1rem;
+  border-left: 2px solid var(--signal);
+  color: var(--mute);
+  font-size: 0.9375rem;
+}
+
+/* The parts, and the word list */
+
+.glossary > div {
+  display: grid;
+  grid-template-columns: minmax(0, 11rem) minmax(0, 1fr);
+  gap: 0.25rem 1.5rem;
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--rule);
+}
+
+.glossary > div:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.glossary dt {
+  font-family: var(--display);
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.glossary dd {
+  color: var(--mute);
+}
+
+/* Build plan */
+
+.plan {
+  counter-reset: phase;
+}
+
+.plan li {
+  counter-increment: phase;
+  display: grid;
+  grid-template-columns: 2.25rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0 1rem;
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--rule);
+  color: var(--mute);
+}
+
+.plan li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.plan li::before {
+  content: counter(phase);
+  font-family: var(--display);
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.plan .state {
+  font-size: 0.9375rem;
+  white-space: nowrap;
+}
+
+.plan .current {
   color: var(--text);
 }
 
-.status p + p {
-  margin-top: 1rem;
+.plan .current::before,
+.plan .current .state {
+  color: var(--signal);
 }
+
+/* Links */
 
 a {
   color: var(--signal);
@@ -285,15 +638,49 @@ a:focus-visible {
 /* Colophon */
 
 .colophon {
-  margin-top: clamp(4rem, 10vw, 8rem);
   padding: 1.75rem 0 2.5rem;
   border-top: 1px solid var(--rule);
   color: var(--mute);
   font-size: 0.9375rem;
 }
 
-@media (max-width: 46rem) {
-  .details {
+@media (max-width: 54rem) {
+  .stage {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .console-status {
+    min-height: 0;
+  }
+
+  .band {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+  }
+}
+
+@media (max-width: 36rem) {
+  .track {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .track li {
+    min-height: 0;
+  }
+
+  .track-warm .sound {
+    grid-column: auto;
+  }
+
+  .glossary > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plan li {
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+  }
+
+  .plan .state {
+    grid-column: 2;
   }
 }
