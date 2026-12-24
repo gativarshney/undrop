@@ -1189,3 +1189,35 @@ was rejected, and why. Newest entries are at the bottom of each section.
   on the crashed server are moved, which is what the project is for. Someone who keeps pressing can
   make the demo unpleasant for others. That is accepted for a demo and
   can be switched off with one line.
+
+## A page that shows the system instead of describing it
+
+### 2026-12-24: The coordinator says how long each media server has been silent
+
+- **Chosen:** the answer of `/state` has one more list, `heartbeats`. For
+  each media server it gives the milliseconds since its last message, and
+  the limit after which it is given up. Nothing else changed: the new
+  list can only be read.
+- **Rejected:** drawing heartbeats on the page from a timer. Also
+  rejected: pushing every heartbeat to every open page over a WebSocket.
+- **Why:** the page draws the heartbeats travelling from the media
+  servers to the coordinator. A timer in the page would be an animation
+  that keeps pulsing after a media server froze, which is exactly the
+  moment that matters. With this number the page only draws a heartbeat
+  the coordinator really received, and a frozen server visibly runs
+  towards its limit. Pushing each heartbeat would be more exact, but it
+  is a new channel to every visitor for twelve small messages a second.
+  Asking four times a second shows nearly every heartbeat, because they
+  are 250 milliseconds apart. Now and then one is missed, when two arrive
+  between two answers.
+
+### 2026-12-24: The coordinator counts its writes to Redis
+
+- **Chosen:** `/state` also gives `writes`, the number of times the
+  coordinator has written to Redis since it started.
+- **Rejected:** drawing a write on the page whenever the coordinator
+  announces a change, because "it always writes first".
+- **Why:** that would be the page repeating a rule, not showing a fact.
+  With the count, the page draws a write only when one happened, and a
+  write that failed does not show up. The count gives nothing away: it
+  says how busy the system has been, not who is in it.

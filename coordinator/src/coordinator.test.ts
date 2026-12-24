@@ -27,6 +27,8 @@ class FakeStore implements Store {
 class FakeNode implements NodeLink {
   up = true;
   upFor = 60_000;
+  silentFor = 0;
+  readonly silenceLimitMs = 1000;
   readonly sent: MediaRequest[] = [];
   constructor(readonly id: string) {}
   isUp(): boolean {
@@ -34,6 +36,9 @@ class FakeNode implements NodeLink {
   }
   upForMs(): number {
     return this.up ? this.upFor : 0;
+  }
+  silentForMs(): number | null {
+    return this.up ? this.silentFor : null;
   }
   send(request: MediaRequest): void {
     if (this.up) this.sent.push(request);
@@ -535,4 +540,30 @@ test("without limits nothing is refused and nothing is ended", async () => {
   clock.now = 10 * 24 * 3600 * 1000;
   await coordinator.endOverdueRooms();
   assert.equal(store.rooms.size, 5);
+});
+
+test("the state says how long each media server has been silent, and nothing for one that is down", async () => {
+  const { coordinator, nodes } = setUp();
+  nodes.get("media-1")!.silentFor = 120;
+  nodes.get("media-2")!.silentFor = 940;
+  nodes.get("media-3")!.up = false;
+
+  assert.deepEqual(coordinator.snapshot(null).heartbeats, [
+    { id: "media-1", silentMs: 120, limitMs: 1000 },
+    { id: "media-2", silentMs: 940, limitMs: 1000 },
+    { id: "media-3", silentMs: null, limitMs: 1000 },
+  ]);
+});
+
+test("the state counts the writes to the store, and a write that failed does not count", async () => {
+  const { coordinator, store } = setUp();
+  assert.equal(coordinator.snapshot(null).writes, 0);
+
+  await coordinator.join("room", "a1");
+  await coordinator.join("room", "a2");
+  assert.equal(coordinator.snapshot(null).writes, 2);
+
+  store.broken = true;
+  await coordinator.join("other", "b1");
+  assert.equal(coordinator.snapshot(null).writes, 2);
 });

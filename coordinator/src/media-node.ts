@@ -31,12 +31,13 @@ export class MediaNode {
   private socket: WebSocket | null = null;
   private up = false;
   private upSince = 0;
+  private lastHeardAt = 0;
   private silenceTimer: NodeJS.Timeout | undefined;
 
   constructor(
     readonly id: string,
     private readonly url: string,
-    private readonly silenceLimitMs: number,
+    readonly silenceLimitMs: number,
     private readonly handlers: MediaNodeHandlers,
   ) {
     this.connect();
@@ -54,12 +55,17 @@ export class MediaNode {
     return this.up ? Date.now() - this.upSince : 0;
   }
 
+  silentForMs(): number | null {
+    return this.up ? Date.now() - this.lastHeardAt : null;
+  }
+
   send(request: MediaRequest): void {
     if (this.up) this.socket!.send(JSON.stringify(request));
   }
 
   // Starts the countdown again. Called for every message that arrives.
   private heard(socket: WebSocket): void {
+    this.lastHeardAt = Date.now();
     clearTimeout(this.silenceTimer);
     this.silenceTimer = setTimeout(() => {
       console.error(`node ${this.id}: silent for ${this.silenceLimitMs} ms, treating it as gone`);

@@ -206,7 +206,7 @@ has, and the coordinator compares it with what it has in Redis.
 `/state`.
 
 ```json
-{"nodes":[{"id":"media-1","up":true,"rooms":1},{"id":"media-2","up":true,"rooms":0},{"id":"media-3","up":true,"rooms":0}],"room":null,"limits":{"rooms":0,"callSeconds":0}}
+{"nodes":[{"id":"media-1","up":true,"rooms":1},{"id":"media-2","up":true,"rooms":0},{"id":"media-3","up":true,"rooms":0}],"room":null,"limits":{"rooms":0,"callSeconds":0},"heartbeats":[{"id":"media-1","silentMs":112,"limitMs":1000},{"id":"media-2","silentMs":31,"limitMs":1000},{"id":"media-3","silentMs":204,"limitMs":1000}],"writes":4}
 ```
 
 `limits` is what this system allows: how many calls at once, and how long
@@ -214,6 +214,15 @@ one may last. 0 means no limit. The page shows them.
 
 `rooms` counts the rooms a media server works for, as primary or as
 standby.
+
+`heartbeats` is for the picture on the page. `silentMs` is how long ago the
+coordinator last got a message from that media server, in milliseconds. It
+is `null` while the media server is not connected. `limitMs` is how much
+silence is allowed before the coordinator gives up on it.
+
+`writes` counts how many times the coordinator has written a room to Redis
+or removed one, since it started. The page uses it to show a write: when
+it asks again and the number has gone up, it draws one.
 
 With `?room=demo` the answer also says which media servers work for that
 room: `"room":{"name":"demo","node":"media-1","standby":"media-2","people":2}`.

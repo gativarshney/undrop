@@ -38,6 +38,11 @@ export interface NodeLink {
   isUp(): boolean;
   // How long it has been connected, in milliseconds. 0 while it is not.
   upForMs(): number;
+  // How long ago its last message arrived, in milliseconds. Null while it
+  // is not connected.
+  silentForMs(): number | null;
+  // After this much silence it is treated as gone.
+  readonly silenceLimitMs: number;
   // Does nothing while the media server is not connected.
   send(request: MediaRequest): void;
 }
@@ -63,6 +68,8 @@ export class Coordinator {
   // coordinator the clock of a running call starts again. For a limit that
   // only exists to stop abuse, that is good enough.
   private readonly knownSince = new Map<string, number>();
+  // How many times a room was written to the store or removed from it.
+  private writes = 0;
 
   constructor(
     private readonly store: Store,
@@ -289,6 +296,15 @@ export class Coordinator {
       room: room ? { name: room.name, node: room.primary, standby: room.standby, people: room.peers.length } : null,
       // So that the page can say what the limits are before someone hits one.
       limits: { rooms: this.limits.maxRooms, callSeconds: Math.round(this.limits.maxCallMs / 1000) },
+      // So that the page can draw the heartbeats: how long each media server
+      // has been silent, and how much silence it is allowed.
+      heartbeats: [...this.nodes.values()].map((node) => ({
+        id: node.id,
+        silentMs: node.silentForMs(),
+        limitMs: node.silenceLimitMs,
+      })),
+      // And when something was written to the store: this number goes up.
+      writes: this.writes,
     };
   }
 
@@ -440,6 +456,7 @@ export class Coordinator {
     try {
       if (room.peers.length > 0) await this.store.save(room);
       else await this.store.remove(room.name);
+      this.writes++;
       return true;
     } catch (error) {
       console.error(`store: could not write room ${room.name}: ${error instanceof Error ? error.message : error}`);
