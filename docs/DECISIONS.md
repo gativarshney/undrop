@@ -954,3 +954,50 @@ was rejected, and why. Newest entries are at the bottom of each section.
   restarted coordinator reads from Redis. Those have one writer, which
   handles one message at a time, so there is still nothing for a version
   number to order.
+
+### 2026-12-24: The browser switches to the standby by itself
+
+- **Chosen:** many times a second the page looks at both connections. If
+  no audio packet has arrived over the primary for 100 ms and the standby
+  is still receiving, it plays the standby. If the primary comes back
+  before the coordinator has moved the call, it plays the primary again,
+  and counts that as a false alarm. The 100 ms is five missing packets.
+- **Rejected:** waiting for the coordinator's `moved`. A shorter limit of
+  40 or 60 ms. Switching when the connection reports "disconnected".
+- **Why:** the coordinator needs 750 to 1000 ms to be sure a silent media
+  server is dead, because it must not move calls for a short hiccup. The
+  browser does not have that problem. Its switch costs nothing and can be
+  undone, so it can afford to be wrong. That takes the heartbeat limit out
+  of the silence. A much shorter limit would trigger on ordinary delays:
+  packets come 20 ms apart, and on a real network they arrive in bunches.
+  The connection state takes several seconds to change, far too slow. How
+  often 100 ms gives a false alarm on a healthy call was measured, but on
+  one machine only. It was not tuned on a real network.
+
+### 2026-12-24: Both connections play all the time, and one is silenced
+
+- **Chosen:** the page has one audio player per media server. Both run
+  from the start. The one that is not the chosen connection is muted.
+  Switching flips the two mute switches.
+- **Rejected:** one player, whose source is changed at the switch.
+  Attaching the standby's audio to a player only when it is needed.
+- **Why:** a player that has just been given a source needs time before
+  sound comes out: it fills a small buffer first. That time would be added
+  to every switch and would not show up in the packet counters. A muted
+  player keeps receiving and timing the audio, so there is nothing to
+  start. How long a player really needs was not measured. What the tests
+  show is that sound is counted again in the first second after a switch.
+  The cost is some processor time in the browser for audio nobody hears.
+
+### 2026-12-24: The page asks for a standby unless told not to
+
+- **Chosen:** a checkbox, "Keep a second connection ready on another
+  server", ticked by default. `?standby=off` in the address starts with it
+  unticked. The page shows the standby server in the drawing and in the
+  list, and after a move it says whether the standby took over or a new
+  connection was built.
+- **Rejected:** no switch on the page. Off by default.
+- **Why:** the standby is the point of the project, so a visitor should get
+  it without knowing it exists. The switch is there so that anyone can see
+  the difference for themselves: untick it in both tabs, crash the server,
+  and compare the silence.

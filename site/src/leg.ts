@@ -1,6 +1,6 @@
 // One "leg" of a call: the WebRTC connection between this browser and one
-// media server. A call has one leg in normal use. While it is being moved to
-// another media server, the old leg is closed and a new one is made.
+// media server. A call has one leg to its primary media server and, if it is
+// a warm call, a second one to its standby.
 
 export interface LegHandlers {
   // One of our ICE candidates, to be sent to the media server of this leg.
@@ -18,10 +18,18 @@ export interface Arrival {
   // When the newest one arrived, in milliseconds since 1970, or null if
   // none has arrived yet. The browser stamps each packet as it comes in.
   newestAt: number | null;
+  // When the browser made this count, on the same clock. The browser keeps
+  // a count for up to 50 ms and hands out the same one again, so this can
+  // be a little in the past.
+  readAt: number;
 }
 
 export class Leg {
   readonly connection: RTCPeerConnection;
+
+  // The counters as they were when the call last looked. The call refreshes
+  // this many times a second.
+  latest: Arrival = { packets: 0, newestAt: null, readAt: 0 };
 
   // Candidates can arrive before the offer has been applied. They wait here.
   private waitingCandidates: RTCIceCandidateInit[] = [];
@@ -83,12 +91,13 @@ export class Leg {
 
   // Reads the browser's own counters for the audio arriving on this leg.
   async arrival(): Promise<Arrival> {
-    const arrival: Arrival = { packets: 0, newestAt: null };
+    const arrival: Arrival = { packets: 0, newestAt: null, readAt: Date.now() };
     const report = await this.connection.getStats();
     report.forEach((record) => {
       if (record.type === "inbound-rtp" && record.kind === "audio") {
         arrival.packets = record.packetsReceived ?? 0;
         arrival.newestAt = record.lastPacketReceivedTimestamp ?? null;
+        arrival.readAt = record.timestamp;
       }
     });
     return arrival;

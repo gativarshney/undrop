@@ -1,8 +1,14 @@
-// One call: the WebSocket to signaling and the WebRTC connection to the
-// media server that carries the call. This file knows nothing about buttons
+// One call: the WebSocket to signaling and the WebRTC connections to the
+// media servers that hold the call. This file knows nothing about buttons
 // or the page.
+//
+// A call always has a primary media server. A warm call also has a standby:
+// a second media server with a second, complete connection. The microphone
+// is sent to both all the time, and both send back the other person's
+// audio. Only one of the two is played. If the primary goes silent, the
+// standby is played instead, and nothing has to be set up first.
 
-import { Leg } from "./leg.js";
+import { Leg, type Arrival } from "./leg.js";
 
 export type AudioSource = "microphone" | "tone";
 
@@ -10,26 +16,32 @@ export type AudioSource = "microphone" | "tone";
 export interface Move {
   from: string;
   to: string;
-  // How long no audio arrived: from the last packet over the old media
-  // server to the first packet over the new one. Null if nobody was sending
-  // at the time, so there was nothing to interrupt.
+  // "standby": the second connection was already there and took over.
+  // "reconnect": a new connection had to be built first.
+  how: "standby" | "reconnect";
+  // How long no audio could be played: from the last packet over the old
+  // media server until audio from the new one was there. Null if nobody was
+  // sending at the time, so there was nothing to interrupt.
   gapMs: number | null;
-  // The first part of that silence: from the last packet until this browser
-  // was told that the call is being moved. It is the time the system needed
-  // to notice. The rest of the gap is the time to connect again.
+  // The first part of that silence: until this browser knew that the old
+  // media server was gone, because it was told or because it saw for itself.
   noticedMs: number | null;
 }
 
 export interface CallHandlers {
   // A short line for the person, for example "Connected".
   onStatus(text: string): void;
-  // We are in the room. `node` is the media server carrying the call.
-  onJoined(room: string, node: string): void;
-  // The other person's audio is ready to play.
-  onRemoteAudio(stream: MediaStream): void;
-  // The media server `from` stopped. The call is being moved to `to`.
-  onMoving(from: string, to: string): void;
-  // The move is done and audio is arriving again.
+  // We are in the room.
+  onJoined(room: string): void;
+  // Which media servers hold the call now. `standbyReady` says whether the
+  // connection to the standby is up and could take over.
+  onServers(primary: string, standby: string | null, standbyReady: boolean): void;
+  // The audio that arrives over one media server, or null when that
+  // connection is gone.
+  onAudio(node: string, stream: MediaStream | null): void;
+  // The media server whose audio is to be heard. All others stay silent.
+  onPlaying(node: string | null): void;
+  // A move is done and audio is arriving again.
   onMoved(move: Move): void;
   // The call is over. `problem` is set when it ended because of an error.
   onEnded(problem: string | null): void;
@@ -37,12 +49,14 @@ export interface CallHandlers {
 
 // What signaling sends us. The full list is in docs/PROTOCOL.md.
 type ServerMessage =
-  | { type: "joined"; room: string; peerId: string; node: string; others: number }
+  | { type: "joined"; room: string; peerId: string; node: string; standby: string | null; others: number }
   // `node` is the media server the offer or candidate comes from.
   | { type: "offer"; node: string; sdp: string }
   | { type: "candidate"; node: string; candidate: string; mid: string }
-  // The media server `from` stopped. An offer from `node` follows.
+  // The media server `from` is gone. `node` is the primary now.
   | { type: "moved"; from: string; node: string }
+  // The standby is now `node`, or there is none.
+  | { type: "standby"; node: string | null }
   | { type: "peer-joined" }
   | { type: "peer-left" }
   | { type: "left" }
@@ -50,12 +64,16 @@ type ServerMessage =
 
 // Opus audio comes as one packet every 20 milliseconds.
 const PACKET_MS = 20;
-// How often the first packet is looked for after a move.
+// How often the connections are looked at.
 const WATCH_MS = 20;
+// A connection whose newest packet is older than this counts as silent.
+// Five packets are missing by then.
+const SILENT_MS = 100;
+// The browser hands out the same statistics for up to this long.
+const STATS_KEPT_MS = 50;
 
 export class Call {
   private socket: WebSocket | null = null;
-  private leg: Leg | null = null;
   private localAudio: MediaStream | null = null;
   private toneContext: AudioContext | null = null;
   private othersInRoom = 0;
@@ -63,13 +81,25 @@ export class Call {
   // True from the moment join() starts until end() has cleaned up.
   private active = false;
 
-  // Set while the call is between two media servers. `silentSince` is when
-  // the last audio packet arrived over the old one, `toldAt` when this
-  // browser heard about the move. Both are clock times in milliseconds.
-  private moving: { from: string; to: string; silentSince: number | null; toldAt: number } | null = null;
+  // One connection per media server that holds the call, by its name.
+  private readonly legs = new Map<string, Leg>();
+  private primary: string | null = null;
+  private standby: string | null = null;
+  // The connection whose audio is being played.
+  private playing: Leg | null = null;
+
+  // Set from the moment the played connection is given up until the move
+  // is recorded. `silentSince` is when its last audio packet arrived,
+  // `noticedAt` when this browser knew it was gone. Clock times in ms.
+  private moving: { from: string; silentSince: number | null; noticedAt: number; how: Move["how"] } | null = null;
 
   // Every move this call has been through, oldest first.
   private readonly finishedMoves: Move[] = [];
+  // How often this browser switched to the standby and then back, because
+  // the primary was only silent for a moment.
+  private falseAlarmCount = 0;
+  private watchTimer: number | undefined;
+  private watchQueued = false;
 
   // Messages are handled one at a time, in the order they arrived, even
   // though handling one takes several asynchronous steps.
@@ -81,19 +111,30 @@ export class Call {
     private readonly handlers: CallHandlers,
   ) {}
 
-  // Used by the stats panel and by the automated tests.
+  // The connection being played. Used by the stats panel and by the tests.
   peerConnection(): RTCPeerConnection | null {
-    return this.leg?.connection ?? null;
+    return this.playing?.connection ?? null;
+  }
+
+  // Every connection of the call. Used to measure what a standby costs.
+  connections(): RTCPeerConnection[] {
+    return [...this.legs.values()].map((leg) => leg.connection);
   }
 
   moves(): readonly Move[] {
     return this.finishedMoves;
   }
 
-  async join(room: string, source: AudioSource): Promise<void> {
+  falseAlarms(): number {
+    return this.falseAlarmCount;
+  }
+
+  // `warm` asks for a standby. It only counts for the first person in a room.
+  async join(room: string, source: AudioSource, warm: boolean): Promise<void> {
     if (this.active) return;
     this.active = true;
     this.finishedMoves.length = 0;
+    this.falseAlarmCount = 0;
 
     try {
       this.handlers.onStatus(source === "tone" ? "Starting test tone" : "Asking for the microphone");
@@ -107,23 +148,20 @@ export class Call {
     const socket = new WebSocket(this.backendUrl);
     this.socket = socket;
 
-    socket.onopen = () => this.send({ type: "join", room });
+    socket.onopen = () => this.send({ type: "join", room, warm });
     socket.onmessage = (event) => {
-      this.work = this.work
-        .then(() => {
-          // A message that was still waiting when its call ended is dropped,
-          // so it can never be applied to a later call.
-          if (this.socket !== socket) return;
-          return this.handle(JSON.parse(String(event.data)) as ServerMessage);
-        })
-        .catch((error) => {
-          if (this.socket === socket) this.end(`Call setup failed: ${describe(error)}`);
-        });
+      this.enqueue(socket, () => this.handle(JSON.parse(String(event.data)) as ServerMessage));
     };
     socket.onclose = () => {
       // Only a surprise if we did not close it ourselves.
       if (this.socket === socket) this.end("The connection to the signaling server was lost.");
     };
+    this.watchTimer = window.setInterval(() => {
+      // Never more than one look waiting in the queue.
+      if (this.watchQueued) return;
+      this.watchQueued = true;
+      this.enqueue(socket, () => this.watch().finally(() => (this.watchQueued = false)));
+    }, WATCH_MS);
   }
 
   leave(): void {
@@ -138,30 +176,47 @@ export class Call {
     });
   }
 
+  // Runs `task` after everything that was queued before it. A task that was
+  // still waiting when its call ended is dropped, so it can never touch a
+  // later call.
+  private enqueue(socket: WebSocket, task: () => Promise<void>): void {
+    this.work = this.work
+      .then(() => (this.socket === socket ? task() : undefined))
+      .catch((error) => {
+        if (this.socket === socket) this.end(`Call setup failed: ${describe(error)}`);
+      });
+  }
+
   private async handle(message: ServerMessage): Promise<void> {
     switch (message.type) {
       case "joined":
         this.othersInRoom = message.others;
-        this.handlers.onJoined(message.room, message.node);
+        this.primary = message.node;
+        this.standby = message.standby;
+        this.handlers.onJoined(message.room);
+        this.showServers();
         return;
       case "offer":
         await this.openLeg(message.node, message.sdp);
         return;
       case "candidate":
-        if (this.leg?.node === message.node) {
-          await this.leg.addCandidate({ candidate: message.candidate, sdpMid: message.mid });
-        }
+        await this.legs.get(message.node)?.addCandidate({ candidate: message.candidate, sdpMid: message.mid });
         return;
       case "moved":
-        await this.startMove(message.from, message.node);
+        await this.primaryChanged(message.from, message.node);
+        return;
+      case "standby":
+        this.standby = message.node;
+        this.closeUnusedLegs();
+        this.showServers();
         return;
       case "peer-joined":
         this.othersInRoom = 1;
-        this.showConnectionState();
+        this.showStatus();
         return;
       case "peer-left":
         this.othersInRoom = 0;
-        this.showConnectionState();
+        this.showStatus();
         return;
       case "error":
         this.end(message.message);
@@ -173,97 +228,197 @@ export class Call {
 
   // Answers a media server's offer with a new connection to it.
   private async openLeg(node: string, offerSdp: string): Promise<void> {
-    // One connection at a time. A second offer while one is open would be a
-    // server bug, not a new call.
-    if (!this.localAudio || this.leg) return;
+    const wanted = node === this.primary || node === this.standby;
+    if (!this.localAudio || !wanted) return;
+
+    // An offer from a media server we already have a connection to means
+    // that it started over. The old connection leads nowhere now.
+    const stale = this.legs.get(node);
+    if (stale) {
+      if (this.playing === stale) this.play(null);
+      stale.close();
+      this.handlers.onAudio(node, null);
+    }
 
     const leg = new Leg(node, {
       onCandidate: (candidate, mid) => this.send({ type: "candidate", node, candidate, mid }),
       onStream: (stream) => {
-        if (this.leg === leg) this.handlers.onRemoteAudio(stream);
+        if (this.legs.get(node) === leg) this.handlers.onAudio(node, stream);
       },
       onState: (state) => {
-        if (this.leg !== leg) return;
-        if (state === "failed") {
+        if (this.legs.get(node) !== leg) return;
+        if (state === "failed" && this.legs.size === 1) {
           this.send({ type: "leave" });
           this.end("The media connection failed. The media server could not be reached.");
-        } else {
-          this.showConnectionState();
+          return;
         }
+        this.showStatus();
+        this.showServers();
       },
     });
-    this.leg = leg;
+    this.legs.set(node, leg);
+
+    // With nothing to listen to yet, this connection is the one to play.
+    if (this.playing === null && node === this.primary) this.play(leg);
 
     // The answer names the media server it is for.
     this.send({ type: "answer", node, sdp: await leg.accept(offerSdp, this.localAudio) });
-
-    if (this.moving?.to === node) void this.watchForFirstPacket(leg);
   }
 
-  // The media server `from` stopped and the coordinator chose `to`. The
-  // connection to `from` is useless now. An offer from `to` is on its way.
-  private async startMove(from: string, to: string): Promise<void> {
-    // If an earlier move was still under way, the silence began back then.
-    const toldAt = this.moving?.toldAt ?? Date.now();
-    let silentSince = this.moving?.silentSince ?? null;
-    if (this.leg) {
-      // The old connection still knows when its last packet came in. That
-      // is the start of the silence, and it is read before closing.
-      silentSince = (await this.leg.arrival()).newestAt ?? silentSince;
-      this.leg.close();
-      this.leg = null;
+  // The coordinator says: the media server `from` is gone, and `to` is the
+  // primary now.
+  private async primaryChanged(from: string, to: string): Promise<void> {
+    const noticedAt = Date.now();
+    this.primary = to;
+    if (this.standby === to) this.standby = null; // a new standby is announced separately
+
+    const old = this.legs.get(from);
+    const spare = this.legs.get(to) ?? null;
+    // A move may already be under way: this browser switched by itself a
+    // moment ago, or two media servers failed in a row. The silence began
+    // back then, and that start is kept.
+    const earlier = this.moving;
+
+    if ((old && this.playing === old) || earlier) {
+      // First the audio, then the bookkeeping: with a standby there is
+      // something to play at once.
+      this.play(spare);
+
+      // The connection we were listening to is gone. Its counters say when
+      // its last packet came in. That is the start of the silence.
+      const lastPacketAt = earlier || !old ? null : (await this.arrivalAfter(old, noticedAt)).newestAt;
+      this.moving = {
+        from: earlier?.from ?? from,
+        silentSince: earlier ? earlier.silentSince : lastPacketAt,
+        noticedAt: earlier?.noticedAt ?? noticedAt,
+        how: spare ? "standby" : "reconnect",
+      };
     }
 
-    this.moving = { from, to, silentSince, toldAt };
-    this.handlers.onMoving(from, to);
-    this.showConnectionState();
+    this.closeUnusedLegs();
+    this.showServers();
+    this.showStatus();
   }
 
-  // Waits for audio to arrive over the new media server, then works out how
-  // long the silence was.
-  private async watchForFirstPacket(leg: Leg): Promise<void> {
-    while (this.leg === leg && this.moving) {
+  // Reads a connection's counters, and makes sure they were counted after
+  // the moment `since`. Without this, a count from just before the last
+  // packets could be handed out again, and the silence would look longer
+  // than it was.
+  private async arrivalAfter(leg: Leg, since: number): Promise<Arrival> {
+    for (;;) {
       const arrival = await leg.arrival();
-      if (this.leg !== leg || !this.moving) return;
-
-      const audioIsBack = arrival.packets > 0 && arrival.newestAt !== null;
-      // With nobody else in the room no audio will come. The move is done
-      // as soon as the new connection stands.
-      const nothingToWaitFor = this.othersInRoom === 0 && leg.connection.connectionState === "connected";
-
-      if (audioIsBack || nothingToWaitFor) {
-        const { from, to, silentSince, toldAt } = this.moving;
-        let gapMs: number | null = null;
-        let noticedMs: number | null = null;
-        if (audioIsBack && silentSince !== null) {
-          // The counters are read a moment after the first packet came in,
-          // and more may have followed. Stepping back one packet length for
-          // each of those gives the arrival time of the first.
-          const firstAt = arrival.newestAt! - (arrival.packets - 1) * PACKET_MS;
-          gapMs = Math.round(firstAt - silentSince);
-          noticedMs = Math.round(toldAt - silentSince);
-        }
-
-        this.moving = null;
-        const move: Move = { from, to, gapMs, noticedMs };
-        this.finishedMoves.push(move);
-        this.handlers.onMoved(move);
-        this.showConnectionState();
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, WATCH_MS));
+      if (arrival.readAt >= since || Date.now() - since > 2 * STATS_KEPT_MS) return arrival;
+      await new Promise((resolve) => setTimeout(resolve, 5));
     }
   }
 
-  private showConnectionState(): void {
-    if (this.moving) {
-      this.handlers.onStatus(
-        `Media server ${this.moving.from} stopped. Moving the call to ${this.moving.to}.`,
-      );
+  // Looks at the connections, many times a second. It does two things.
+  //
+  // It switches to the standby when the played connection has gone silent
+  // and the standby has not. This does not wait for anyone's permission:
+  // the audio is already arriving over the standby, so playing it is safe
+  // whether or not the primary is really dead.
+  //
+  // And it notices the moment audio is back after a move, and records how
+  // long the silence was.
+  private async watch(): Promise<void> {
+    const primary = this.legs.get(this.primary ?? "");
+    const standby = this.legs.get(this.standby ?? "");
+    if (this.playing === null && primary) this.play(primary);
+
+    // A call with one connection has nothing to switch to. Its counters
+    // are only needed while it is being moved.
+    if (this.legs.size < 2 && !this.moving) return;
+
+    for (const leg of this.legs.values()) leg.latest = await leg.arrival();
+    // Judged at the moment the count was made, not now, because the count
+    // can be a little old.
+    const fresh = (leg: Leg): boolean =>
+      leg.latest.newestAt !== null && leg.latest.readAt - leg.latest.newestAt < SILENT_MS;
+
+    if (primary && standby && this.playing === primary && !fresh(primary) && fresh(standby)) {
+      // The primary has gone silent and the standby has audio.
+      if (primary.latest.newestAt !== null) {
+        this.moving = { from: primary.node, silentSince: primary.latest.newestAt, noticedAt: Date.now(), how: "standby" };
+      }
+      this.play(standby);
+    } else if (primary && this.moving?.from === primary.node && fresh(primary)) {
+      // False alarm: the primary has audio again. No move happened.
+      this.moving = null;
+      this.falseAlarmCount++;
+      this.play(primary);
+    }
+
+    this.finishMove();
+  }
+
+  // Records the move once it is certain and audio from the new primary is
+  // there to be played.
+  private finishMove(): void {
+    const moving = this.moving;
+    const leg = this.playing;
+    if (!moving || !leg || leg.node !== this.primary || moving.from === this.primary) return;
+
+    const { packets, newestAt } = leg.latest;
+    const audioIsThere = packets > 0 && newestAt !== null;
+    // With nobody else in the room no audio will come. The move is done as
+    // soon as the connection stands.
+    const nothingToWaitFor = this.othersInRoom === 0 && leg.connection.connectionState === "connected";
+    if (!audioIsThere && !nothingToWaitFor) return;
+
+    let gapMs: number | null = null;
+    let noticedMs: number | null = null;
+    if (audioIsThere && moving.silentSince !== null) {
+      // On a standby, audio was arriving all along, so the silence ended
+      // the moment we started to play it. On a new connection it ended
+      // when its first packet came in. The counters are read a little
+      // after that, and stepping back one packet length for every packet
+      // counted since gives the arrival time of the first.
+      const firstAt = newestAt! - (packets - 1) * PACKET_MS;
+      const backAt = Math.max(firstAt, moving.noticedAt);
+      gapMs = Math.round(backAt - moving.silentSince);
+      noticedMs = Math.round(moving.noticedAt - moving.silentSince);
+    }
+
+    this.moving = null;
+    const move: Move = { from: moving.from, to: leg.node, how: moving.how, gapMs, noticedMs };
+    this.finishedMoves.push(move);
+    this.handlers.onMoved(move);
+    this.showStatus();
+  }
+
+  private play(leg: Leg | null): void {
+    if (this.playing === leg) return;
+    this.playing = leg;
+    this.handlers.onPlaying(leg?.node ?? null);
+  }
+
+  // Closes every connection to a media server that no longer holds the call.
+  private closeUnusedLegs(): void {
+    for (const [node, leg] of this.legs) {
+      if (node === this.primary || node === this.standby) continue;
+      // If it was the one being played, the primary's is played instead,
+      // as soon as there is one.
+      if (this.playing === leg) this.play(this.legs.get(this.primary ?? "") ?? null);
+      leg.close();
+      this.legs.delete(node);
+      this.handlers.onAudio(node, null);
+    }
+  }
+
+  private showServers(): void {
+    if (this.primary === null) return;
+    const ready = this.legs.get(this.standby ?? "")?.connection.connectionState === "connected";
+    this.handlers.onServers(this.primary, this.standby, ready);
+  }
+
+  private showStatus(): void {
+    if (this.moving && this.playing === null) {
+      this.handlers.onStatus(`Media server ${this.moving.from} stopped. Moving the call to ${this.primary}.`);
       return;
     }
 
-    const state = this.leg?.connection.connectionState;
+    const state = this.playing?.connection.connectionState;
     if (state === "connected") {
       this.handlers.onStatus(
         this.othersInRoom > 0 ? "Connected. The other person is here." : "Connected. Waiting for the other person.",
@@ -316,12 +471,20 @@ export class Call {
     if (!this.active) return;
     this.active = false;
 
+    window.clearInterval(this.watchTimer);
+    this.watchQueued = false;
     const socket = this.socket;
     this.socket = null; // set first, so socket.onclose knows this was us
     socket?.close();
 
-    this.leg?.close();
-    this.leg = null;
+    for (const [node, leg] of this.legs) {
+      leg.close();
+      this.handlers.onAudio(node, null);
+    }
+    this.legs.clear();
+    this.playing = null;
+    this.primary = null;
+    this.standby = null;
     this.moving = null;
 
     this.localAudio?.getTracks().forEach((track) => track.stop());

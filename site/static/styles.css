@@ -970,3 +970,42 @@ a:focus-visible {
 .results th + th {
   padding-left: 1rem;
 }
+
+/* The switch for the standby, under the room name. */
+.call-form .option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0.9rem 0 0;
+  color: var(--text);
+  font-size: 0.9375rem;
+}
+
+.call-form .option input {
+  flex: none;
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  accent-color: var(--signal);
+}
+
+.call-form .option:has(input:disabled) {
+  color: var(--mute);
+}
+
+/* The media server that stands by for this call: a bright ring, not filled,
+   and a faint line to it. */
+.is-interactive .node[data-state="spare"] .server {
+  stroke: var(--signal);
+}
+
+.is-interactive .node[data-state="spare"] .letter {
+  fill: var(--signal);
+}
+
+.is-interactive .line[data-spare] {
+  opacity: 0.3;
+  stroke-dashoffset: 0;
+  transition: opacity 0.3s linear;
+}

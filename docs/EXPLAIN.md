@@ -27,15 +27,20 @@ watched with the method in [WIRESHARK.md](WIRESHARK.md).
 
 There are two different roads. Setup messages travel over WebSockets,
 through signaling and the coordinator. Audio travels over UDP, straight
-between each browser and one media server. The two browsers never talk to
+between each browser and a media server. The two browsers never talk to
 each other, and audio never passes through signaling or the coordinator.
+
+The steps below follow one connection to one media server. A call normally
+has two of them, to two media servers, built the same way at the same
+time. The second one is the standby, and it has its own section further
+down.
 
 Each part has one job:
 
 - **Signaling** is the door for browsers. It keeps their WebSockets and
   passes messages on. It decides nothing.
-- **The coordinator** decides who is in which room and which media server
-  carries it, and writes that to Redis.
+- **The coordinator** decides who is in which room and which media servers
+  work for it, and writes that to Redis.
 - **A media server** carries the audio of the calls it is given.
 
 ## Step 1. Signaling: asking to join
@@ -342,20 +347,25 @@ place in charge of who is in a call.
 There are three media servers, `media-1`, `media-2` and `media-3`. They run
 the same program and differ only in name and UDP port (40001, 40002, 40003).
 
-A new room goes to the running media server with the fewest rooms. When
-several are equal, the first one in the list wins, so on an idle system the
-first room goes to `media-1`, the second to `media-2`, the third to
-`media-3`. The second person in a room always goes where the first one is,
-because a media server can only pass audio between people it holds itself.
+A new room goes to the running media server that works for the fewest
+rooms. When several are equal, the first one in the list wins, so on an
+idle system the first room goes to `media-1`. The second person in a room
+always goes where the first one is, because a media server can only pass
+audio between people it holds itself.
 
-The code is `pickNode()` in `coordinator/src/coordinator.ts`.
+That media server is the room's **primary**. If the first person asked for
+it, the room also gets a **standby**: the least busy of the other media
+servers. Being a standby counts as work, the same as carrying a call,
+because a standby receives and forwards the same audio.
+
+The code is `pickNode()` and `loadOf()` in `coordinator/src/coordinator.ts`.
 
 ## What is in Redis
 
 One entry per running call, written by the coordinator:
 
 ```
-undrop:room:demo   {"name":"demo","primary":"media-1","peers":["<alice>","<bob>"]}
+undrop:room:demo   {"name":"demo","primary":"media-1","warm":true,"standby":"media-2","peers":["<alice>","<bob>"]}
 undrop:rooms       the set of all room names
 ```
 
@@ -381,8 +391,9 @@ coordinator compares the lists with what Redis said and repairs the
 differences, for example a person who closed their tab in the meantime.
 This is `Coordinator.signalingHello()` and `Coordinator.nodeHello()`.
 
-**A media server fails.** Its calls are moved to another media server.
-The next section follows that step by step.
+**A media server fails.** The calls it carried are moved to another media
+server. The next two sections follow that step by step, first for a call
+without a standby and then for a call with one.
 
 **A media server is left without a coordinator.** It keeps its calls for 30
 seconds and then drops them. With no coordinator, nobody could ever tell it
@@ -392,6 +403,10 @@ that a call has ended.
 
 Alice and Bob are talking through `media-1`. It dies. This is what happens
 until they hear each other again. Nobody presses anything.
+
+This section is about a call **without a standby**. It is the slower way,
+and it is also what a call with a standby falls back to if its standby is
+gone too.
 
 ### 1. Noticing
 
@@ -413,15 +428,17 @@ first case.
 Both end in `Coordinator.nodeDown()`.
 
 **Why not let the browsers notice?** A browser also sees that its audio
-stopped. But it needs several seconds to be sure the connection is dead and
-not just having a bad moment. The coordinator knows within a second at
-worst, and it knows for every call on that server at once.
+stopped. But silence alone does not tell it why: the other person's
+browser may have stopped sending, or the network had a bad moment. And a
+browser with one connection has nowhere to go until someone picks a new
+media server for the whole room. So here the coordinator decides. With a
+standby this changes, as the next section shows.
 
 ### 2. Choosing a new media server
 
-`Coordinator.moveRoom()` in `coordinator/src/coordinator.ts` picks the
-running media server with the fewest rooms, the same rule as for a new
-call, but never the one that just failed. Say it picks `media-2`.
+`Coordinator.replacePrimary()` in `coordinator/src/coordinator.ts` picks
+the least busy running media server, the same rule as for a new call, but
+never the one that just failed. Say it picks `media-2`.
 
 It writes the room to Redis with `media-2` as its media server, before
 telling anyone. If there is no other media server, or Redis cannot be
@@ -440,10 +457,10 @@ Three kinds of message go out, for each person in the room:
 
 ### 4. The browser connects again
 
-In `site/src/call.ts`, `Call.startMove()` handles `moved`. It reads from
-the old connection when the last audio packet arrived, then closes that
-connection. The room, the signaling WebSocket and the microphone stay as
-they are.
+In `site/src/call.ts`, `Call.primaryChanged()` handles `moved`. It reads
+from the old connection when the last audio packet arrived, then closes
+that connection. The room, the signaling WebSocket and the microphone stay
+as they are.
 
 `media-2` now sends an offer, exactly as in steps 2 to 5 at the top of this
 document: offer and answer, ICE, DTLS, SRTP. `Call.openLeg()` answers it
@@ -460,9 +477,10 @@ Bob's browser sends audio to `media-2` as soon as its new connection
 stands, and `media-2` forwards it to Alice as soon as hers stands. So Alice
 hears Bob again only when both have finished connecting.
 
-`Call.watchForFirstPacket()` waits for the first audio packet on the new
-connection and works out how long the silence was. The page shows that
-number, and the measurements in [RESULTS.md](RESULTS.md) are made of it.
+`Call.watch()` looks at the new connection 50 times a second. When its
+first audio packet is there, `Call.finishMove()` works out how long the
+silence was. The page shows that number, and the measurements in
+[RESULTS.md](RESULTS.md) are made of it.
 
 ### What can go wrong on the way
 
@@ -477,10 +495,115 @@ number, and the measurements in [RESULTS.md](RESULTS.md) are made of it.
 - **The crashed media server starts again.** Docker restarts it. It comes
   back empty and gets new calls like any other.
 
+## The standby: a second connection that is already there
+
+The cold reconnect has two slow parts. Building a connection takes a
+fixed list of steps. And a frozen media server is only noticed after a
+full second of silence. The standby removes both.
+
+### What a call with a standby looks like
+
+When Alice joins a warm room, the coordinator answers with two names:
+
+```json
+{"type":"joined","room":"demo","peerId":"...","node":"media-1","standby":"media-2","others":0}
+```
+
+It sends a `join` for her to both media servers. Each makes her an offer,
+and her browser answers both. So steps 2 to 5 at the top of this document
+run twice, side by side, and she ends up with two complete connections.
+The same happens for Bob.
+
+From then on:
+
+- Alice's microphone is sent over both connections.
+- `media-1` forwards it to Bob, and so does `media-2`. Bob receives
+  Alice's audio twice.
+- Bob's browser plays one of the two and keeps the other silent.
+
+The media servers do not know which of them is the primary. They get the
+same messages and do the same work. Only the coordinator and the browsers
+know, and the C++ code did not change for this at all.
+
+In the browser, `Call` in `site/src/call.ts` keeps a map of connections by
+media server name, and `site/src/main.ts` keeps one audio player for each.
+Both players run all the time. The one that is not chosen is muted. So
+switching is two mute switches, and no player has to start.
+
+### When the primary crashes
+
+The coordinator notices as before: the control link closes. Then
+`replacePrimary()` sees that the room has a standby that is running:
+
+1. It writes the room to Redis with `media-2` as primary.
+2. It tells both browsers `{"type":"moved","from":"media-1","node":"media-2"}`.
+3. It sends **nothing** to `media-2`. It has held both people all along.
+
+In the browser, `primaryChanged()` finds that it already has a connection
+to `media-2`. It unmutes that player, mutes the other, and closes the dead
+connection. There is no offer, no ICE, no DTLS. They happened minutes ago.
+
+### When the primary freezes
+
+This is where the standby helps most. The coordinator still needs up to a
+second to be sure, and it should: moving calls because of a short hiccup
+would be worse than waiting.
+
+The browser does not have to wait for it. `Call.watch()` reads the
+counters of both connections 50 times a second. If no packet has arrived
+over the primary for 100 ms, and packets are still arriving over the
+standby, it plays the standby. Nobody is asked.
+
+Why is that safe, when the coordinator must be so careful? Because the
+browser's switch changes nothing for anybody else, and it can be undone.
+Both connections carry the same call. If the primary was only slow and its
+audio comes back, the browser goes back to it and counts a false alarm. If
+it really is dead, the coordinator's `moved` arrives a moment later and
+makes it official. The move is only recorded then.
+
+And the silence itself gives the browser an answer it did not have before.
+With one connection, silence could mean "the other person stopped
+sending". With two, silence on one and audio on the other can only mean
+that one media server has a problem.
+
+### After the switch
+
+The room has used up its standby, so `giveStandby()` picks a new one from
+the media servers that are left, writes it to Redis, and tells both
+browsers `{"type":"standby","node":"media-3"}`. `media-3` gets a `join`
+for each person and makes them offers. A few hundred milliseconds later
+the call is as safe as it was before. The test crashes two primaries in a
+row to check that.
+
+If the **standby** fails instead, the call is not touched at all. The room
+just gets a new standby the same way.
+
+### What it costs
+
+Everything is sent twice and received twice, and two media servers work
+for one call instead of one. For audio that is small. For video it would
+not be, and a real system would think harder about it. The measured
+traffic is in [RESULTS.md](RESULTS.md).
+
+### What a small detail in the measurement teaches
+
+A browser does not count packets fresh every time it is asked. Chromium
+keeps a statistics report for up to 50 ms and hands the same one out
+again. With the counters read 50 times a second, most readings are a
+little old. An old reading's "last packet" can be two packets behind the
+truth, and the silence of a switch is only a few tens of milliseconds
+long, so that error would have been as big as the result. Every reading
+therefore carries the time it was made (`Arrival.readAt` in
+`site/src/leg.ts`), and `Call.arrivalAfter()` waits for one made after the
+move began. It waits after the audio is switched, never before.
+
 ### Trying it
 
-On the page at `http://localhost:8080`, in a call, press **Crash the media
-server carrying this call**. The page asks the coordinator, the coordinator
+On the page at `http://localhost:8080`, in a call between two tabs, press
+**Crash the media server carrying this call**. With the box "Keep a second
+connection ready on another server" ticked, the standby takes over. Untick
+it in both tabs before joining to see a cold reconnect instead. The page
+shows the silence and which of the two happened. The page asks the coordinator, the coordinator
 tells that media server to end its process, and the media server calls
 `_Exit`, which stops it on the spot with no cleanup (`MediaServer::crash()`).
 Everything after that is the system reacting to a real failure.

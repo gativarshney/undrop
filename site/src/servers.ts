@@ -5,7 +5,8 @@
 interface SystemState {
   nodes: { id: string; up: boolean; rooms: number }[];
   // Present only when the question named a room that exists.
-  room: { name: string; node: string; people: number } | null;
+  // `standby` is the media server that holds a second, ready connection.
+  room: { name: string; node: string; standby: string | null; people: number } | null;
 }
 
 const REFRESH_MS = 1000;
@@ -48,11 +49,15 @@ export class ServerMap {
   private draw(state: SystemState): void {
     delete this.list.dataset.stale;
     const carrying = state.room?.node ?? null;
+    const spare = state.room?.standby ?? null;
 
     state.nodes.forEach((node, index) => {
-      const shape = !node.up ? "down" : node.id === carrying ? "carrying" : "standby";
+      // "standby" is the drawing's word for a server that is simply running.
+      // "spare" is the one that stands by for this call.
+      const shape = !node.up ? "down" : node.id === carrying ? "carrying" : node.id === spare ? "spare" : "standby";
       this.nodes[index]?.setAttribute("data-state", shape);
       this.lines[index]?.toggleAttribute("data-on", shape === "carrying");
+      this.lines[index]?.toggleAttribute("data-spare", shape === "spare");
     });
 
     // The same facts as text, for anyone who cannot see the drawing.
@@ -62,7 +67,7 @@ export class ServerMap {
       const name = document.createElement("dt");
       name.textContent = node.id;
       const what = document.createElement("dd");
-      what.textContent = describe(node, carrying);
+      what.textContent = describe(node, carrying, spare);
       row.append(name, what);
       return row;
     });
@@ -70,9 +75,10 @@ export class ServerMap {
   }
 }
 
-function describe(node: SystemState["nodes"][number], carrying: string | null): string {
+function describe(node: SystemState["nodes"][number], carrying: string | null, spare: string | null): string {
   if (!node.up) return "Stopped";
   if (node.id === carrying) return "Carrying your call";
+  if (node.id === spare) return "Standing by for your call";
   if (node.rooms === 0) return "Running, no calls";
   return node.rooms === 1 ? "Running, 1 call" : `Running, ${node.rooms} calls`;
 }
@@ -82,7 +88,10 @@ function describe(node: SystemState["nodes"][number], carrying: string | null): 
 export function copyDrawing(from: HTMLElement, into: HTMLElement): void {
   const drawing = from.querySelector("svg")!.cloneNode(true) as SVGElement;
   drawing.removeAttribute("aria-labelledby");
-  drawing.setAttribute("aria-label", "The three media servers. The lit one carries your call.");
+  drawing.setAttribute(
+    "aria-label",
+    "The three media servers. The lit one carries your call. One with a bright ring stands by for it.",
+  );
   drawing.querySelectorAll("title, desc").forEach((element) => element.remove());
   drawing.querySelectorAll(".letter").forEach((letter, index) => {
     letter.textContent = String(index + 1);
