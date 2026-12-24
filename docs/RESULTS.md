@@ -1,7 +1,9 @@
 # Measured results
 
-Every number in this project comes from this file. Nothing here is an
-estimate or a goal.
+Every silence and traffic number that the README and the web page quote
+comes from this file. No result here is a guess or a goal: every one
+was measured. One step of the measurement is worked out and not read
+directly. See the last point under "What these numbers do not say".
 
 ## The short version
 
@@ -12,6 +14,8 @@ of 60 numbers each, all from one run on one computer:
 |---|---|---|
 | crashes | 211 | 20 |
 | freezes | 1060 | 130 |
+
+Median here means the 30th smallest of the 60 numbers.
 
 The longest silence seen:
 
@@ -56,35 +60,39 @@ Two ways of recovering are compared:
   coordinator picks another media server and each browser builds a new
   connection to it.
 - **Warm standby.** Each browser keeps a second, complete connection to a
-  second media server the whole time and sends its microphone to both.
-  When the first goes silent, the browser plays the second.
+  second media server and sends its microphone to both. When the first
+  goes silent, the browser plays the second.
 
 ## Where it was measured
 
-- One Windows 11 computer with Docker Desktop. All seven containers and
-  both browsers run on that one machine.
-- The browsers are Chromium 161 (Playwright 1.66.1), without a window,
-  with a fake microphone that beeps.
-- Heartbeat every 250 ms, heartbeat limit 1000 ms, as in
-  `docker-compose.yml`.
+- One Windows 11 computer with Docker Desktop. All seven containers of
+  the system and both browsers run on that one machine. The browsers
+  run in an eighth container, the test container, so audio goes from
+  container to container.
+- The browsers are two separate pages of one Chromium 161 (Playwright
+  1.66.1), without a window, with a fake microphone that beeps.
+- Heartbeat every 250 ms (the media server's default, in
+  `media-server/src/config.hpp`), heartbeat limit 1000 ms (set in
+  `docker-compose.yml`).
 - 30 failures of each kind and each way of recovering, one after
   another, in one call. All four series come from the same run of the
   same code, so they can be compared.
 
 **Read this before using the numbers.** Everything is on one machine, so
-a message between any two parts takes well under a millisecond. On the
-internet every message takes tens of milliseconds, and building a new
-connection needs several of them one after another. The cold numbers are
-a lower limit, not a prediction. The warm numbers depend much less on
-the network, because nothing is built after the failure, but that was
-not checked on a real network either. One call at a time was measured,
-on servers that had nothing else to do.
+the network between the parts adds almost nothing. This was not
+measured here. On the internet every message takes tens of
+milliseconds, and building a new connection needs several of them one
+after another. The cold numbers are a lower limit, not a prediction.
+The warm numbers depend much less on the network, because the
+connection that takes over is already built, but that was not checked
+on a real network either. One call at a time was measured, on servers
+that had nothing else to do.
 
 ## Cold reconnect
 
 Silence in milliseconds:
 
-| | Numbers | Shortest | Median | 95 of 100 below | Longest |
+| | Numbers | Shortest | Median | 95 of 100 at or below | Longest |
 |---|---|---|---|---|---|
 | Crash | 60 | 169 | 211 | 437 | 615 |
 | Freeze | 60 | 919 | 1060 | 1193 | 1220 |
@@ -95,45 +103,48 @@ new connection until its first audio packet arrives.
 
 Noticing, in milliseconds:
 
-| | Numbers | Shortest | Median | 95 of 100 below | Longest |
+| | Numbers | Shortest | Median | 95 of 100 at or below | Longest |
 |---|---|---|---|---|---|
 | Crash | 60 | 8 | 25 | 76 | 90 |
 | Freeze | 60 | 757 | 880 | 987 | 1020 |
 
 Connecting, in milliseconds:
 
-| | Numbers | Shortest | Median | 95 of 100 below | Longest |
+| | Numbers | Shortest | Median | 95 of 100 at or below | Longest |
 |---|---|---|---|---|---|
 | Crash | 60 | 149 | 188 | 361 | 526 |
 | Freeze | 60 | 150 | 182 | 222 | 239 |
 
 What this shows:
 
-- Connecting takes about the same time for both kinds of failure. It
-  does not depend on how the media server died.
+- The middle value of connecting is about the same for both kinds of
+  failure (188 and 182 ms). The crash series has four long values, from
+  361 to 526 ms. They come from its first two failures, which were the
+  first two failures of the whole run.
 - Almost all of the difference is noticing. A crash is seen within a few
   hundredths of a second, because the dead process's connection closes.
   A freeze is only seen when the heartbeat limit runs out. The limit is
   1000 ms and the last heartbeat arrived up to 250 ms before the freeze,
   so noticing takes between 750 and 1000 ms plus a little.
 - The middle value for a freeze is not stable from run to run. Earlier
-  runs of the same 30 freezes gave medians between 959 and 1140 ms,
-  with nearly the same shortest and longest values. Where a freeze lands
-  inside the 250 ms heartbeat cycle decides it. The range is the thing
-  to trust.
+  runs of the same measurement, on earlier versions of the code, gave
+  medians between 959 and 1140 ms, with nearly the same shortest and
+  longest values. Where a freeze lands inside the 250 ms heartbeat cycle
+  decides it. The range is the thing to trust.
 
 ## Warm standby
 
 Silence in milliseconds:
 
-| | Numbers | Shortest | Median | 95 of 100 below | Longest |
+| | Numbers | Shortest | Median | 95 of 100 at or below | Longest |
 |---|---|---|---|---|---|
 | Crash | 60 | 7 | 20 | 46 | 56 |
 | Freeze | 60 | 100 | 130 | 157 | 160 |
 
 There is no "connecting" part. The connection that takes over was built
-when the call started. The whole silence is the time until the browser
-plays the other connection.
+before the failure: when the call started, or right after the previous
+failure, when the call was given a new standby. The whole silence is
+the time until the browser plays the other connection.
 
 What this shows:
 
@@ -170,8 +181,7 @@ received over all its connections, from its own counters:
 - Traffic doubles, as expected. For one audio stream that is small. For
   video it would not be.
 - A second media server holds every person of the call. Its processor
-  use was **not measured**: for one audio call it is too small to tell
-  apart from the noise of Docker on this machine.
+  use was **not measured**.
 - False alarms in that minute, where a browser switches to the standby
   although the primary was fine: 0. Moves: 0. One quiet minute on one
   machine says little about a real network, where packets do arrive
@@ -197,7 +207,7 @@ received over all its connections, from its own counters:
 ```
 docker compose --profile test down -v
 docker compose up -d --build --wait
-docker compose run --rm -e MEASURE=1 -e TRIALS=30 tests
+docker compose run --rm --build -e MEASURE=1 -e TRIALS=30 tests
 ```
 
 Each measurement prints one line per failure and at the end a line that

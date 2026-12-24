@@ -119,9 +119,12 @@ Use a normal browser on the same machine that runs Docker.
    you get an echo or a howl.
 3. Open `http://localhost:8080` in a tab. Use exactly `localhost`: a browser
    only allows the microphone on `https` or on `http://localhost`.
-4. Leave the room name as `demo` and press **Join**. Allow the microphone
-   when the browser asks.
-5. Open `http://localhost:8080` in a second tab and press **Join** there too.
+4. Leave the room name as `demo` and press **Start a call**. Allow the
+   microphone when the browser asks.
+5. Open `http://localhost:8080` in a second tab and press **Start a call**
+   there too. Or press **Open the other person** in the first tab: that opens
+   a second tab for the same room, and it sends a test tone instead of the
+   microphone.
 6. Speak. You should hear yourself in the headphones, a moment late. In both
    tabs, "Packets received" should keep rising. The drawing on the page
    lights up the media server that carries the call, and marks the one
@@ -130,7 +133,7 @@ Use a normal browser on the same machine that runs Docker.
    received" keeps rising, because a muted tab still sends packets of
    silence.
 8. Press **Leave** in one tab. In the other tab "Packets received" stops
-   rising. Press **Join** again and it continues.
+   rising. Press **Start a call** again and it continues.
 9. Try a third tab with the same room name. It is refused with a message
    that the room already has two people.
 
@@ -149,8 +152,10 @@ docker compose run --rm --build tests
 
 This starts the system if it is not running, then starts Chromium browsers
 with fake microphones inside a container. A call counts as working only if,
-for 10 seconds, each browser's count of received audio packets is higher at
-every one-second sample, and the received audio is not silence.
+for as long as a browser is watched, its count of received audio packets is
+higher at every one-second sample, and the audio it received in that time
+is not silence. A browser is watched for 10 seconds in the basic test and
+for 3 to 12 seconds elsewhere. Most tests watch both browsers of a call.
 
 There are 14 tests:
 
@@ -171,9 +176,12 @@ There are 14 tests:
 The last three groups break real containers. For that the test container is
 given the Docker socket. Nothing else is.
 
-The coordinator's own rules also have 30 unit tests in
+The coordinator's own rules also have 32 unit tests in
 `coordinator/src/coordinator.test.ts`. They run every time its image is
-built, and a failure stops the build.
+built, and a failure stops the build. The media server has its own small
+unit test program, `media-server/tests/rtp_rewriter_test.cpp`, with 4 cases
+on the numbering of forwarded packets, and it runs in the same way when its
+image is built.
 
 For a run from a completely clean state:
 
@@ -185,11 +193,12 @@ docker compose run --rm tests
 
 ## Trying a failure by hand
 
-With two tabs in a call, press **Crash the media server carrying this
-call** on the page. That server's process ends for real. The drawing shows
-the call on another server a moment later, and the page shows how long the
-silence was and how the call was moved. Untick **Keep a second connection
-ready on another server** before joining to see the slower way.
+With two tabs in a call, press **Kill it** on the server that carries the
+call. That server's process ends for real. The picture shows the call on
+another server a moment later, with the length of the silence on the line
+the audio came back on, and the steps below it in the order they happened.
+To see the slower way, leave the room in both tabs, untick **Keep a standby**
+in the tab that joins first, and join again.
 
 Other failures can be made from a terminal:
 
@@ -198,7 +207,7 @@ docker compose restart coordinator
 ```
 
 The call goes on. To freeze a media server instead of crashing it, find the
-one that carries the call in the drawing, then for example:
+one that carries the call in the picture, then for example:
 
 ```
 docker compose pause media-1
@@ -212,7 +221,7 @@ server wakes up, it is told to let go of the call.
 ## Measuring
 
 ```
-docker compose run --rm -e MEASURE=1 -e TRIALS=30 tests
+docker compose run --rm --build -e MEASURE=1 -e TRIALS=30 tests
 ```
 
 This runs the measurements instead of the tests: 30 crashes and 30 freezes
@@ -238,7 +247,10 @@ The page in `site/` runs in two places:
   Undrop server yet, so that copy shows a simulation, marked as a simulation,
   and the test results.
 
-Which backend a copy talks to is set in `site/static/config.js`.
+Which backend a copy talks to is set in its `config.js`. The public site
+uses `site/static/config.js`, which names no backend. The Docker image
+replaces that file with `site/docker/config.js`, which says the backend is
+on the same address as the page.
 
 The public page also accepts `?backend=ws://localhost:8080/ws` in its
 address, to make it talk to a system on your own computer. A browser may

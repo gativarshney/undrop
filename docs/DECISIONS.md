@@ -870,9 +870,10 @@ was rejected, and why. Newest entries are at the bottom of each section.
   but sending no audio over it until it is needed. A second connection to
   the same media server.
 - **Why:** the measurement of the cold reconnect showed where the time
-  goes: about 160 ms to build a connection, even on one machine, and up to
-  a second to notice a frozen server. A ready offer saves almost none of
-  the first and none of the second. A connected but silent standby saves
+  goes: about 160 ms to build a connection in the run of that time (188 and
+  182 ms in the run that `RESULTS.md` now holds), even on one machine, and
+  up to a second to notice a frozen server. A ready offer saves almost none
+  of the first and none of the second. A connected but silent standby saves
   the first, but then nobody can tell from the standby whether it works,
   and the switch needs both people to start sending at the same moment.
   With audio flowing on both, each browser can see for itself which one is
@@ -924,8 +925,9 @@ was rejected, and why. Newest entries are at the bottom of each section.
 - **Chosen:** when the primary of a warm room is gone and its standby is
   running, the coordinator writes the room with the standby as primary to
   Redis and tells both people `moved`. Then it gives the room a new
-  standby from the media servers that are left, never the one that just
-  failed. If the standby fails instead, the call is not touched and the
+  standby from the media servers that are left. The one that just failed
+  is not taken, unless it is already back and no other is free. If the
+  standby stops or goes silent instead, the call is not touched and the
   room gets a new standby. If no media server is free, the room goes on
   without one, and gets one when a media server comes back. If a new
   standby cannot be written to Redis, the room goes on without one.
@@ -950,7 +952,7 @@ was rejected, and why. Newest entries are at the bottom of each section.
   connections carry the same call, so two people playing different ones
   still hear each other. That makes the browser's own switch safe without
   any agreement. The role of primary matters for other things: who gets
-  crashed by the crash switch, where a third person is refused, what a
+  crashed by the crash switch, where the second person is sent, what a
   restarted coordinator reads from Redis. Those have one writer, which
   handles one message at a time, so there is still nothing for a version
   number to order.
@@ -970,9 +972,10 @@ was rejected, and why. Newest entries are at the bottom of each section.
   undone, so it can afford to be wrong. That takes the heartbeat limit out
   of the silence. A much shorter limit would trigger on ordinary delays:
   packets come 20 ms apart, and on a real network they arrive in bunches.
-  The connection state takes several seconds to change, far too slow. How
-  often 100 ms gives a false alarm on a healthy call was measured, but on
-  one machine only. It was not tuned on a real network.
+  The connection state is expected to change much later than 100 ms, far
+  too slow. That delay was not measured here. How often 100 ms gives a
+  false alarm on a healthy call was measured, but on one machine only. It
+  was not tuned on a real network.
 
 ### 2026-12-24: Both connections play all the time, and one is silenced
 
@@ -991,8 +994,7 @@ was rejected, and why. Newest entries are at the bottom of each section.
 
 ### 2026-12-24: The page asks for a standby unless told not to
 
-- **Chosen:** a checkbox, "Keep a second connection ready on another
-  server", ticked by default. `?standby=off` in the address starts with it
+- **Chosen:** a checkbox, "Keep a standby", ticked by default. `?standby=off` in the address starts with it
   unticked. The page shows the standby server in the drawing and in the
   list, and after a move it says whether the standby took over or a new
   connection was built.
@@ -1026,8 +1028,11 @@ was rejected, and why. Newest entries are at the bottom of each section.
   browser made it. Whether a connection is silent is judged at that time,
   not at the time of asking. When a move starts, the page asks again until
   it gets a reading made after that moment, and only then takes the time
-  of the last packet from it. A call with one connection does not read its
-  counters at all while nothing is happening.
+  of the last packet from it. After 100 ms it stops asking and takes the
+  reading it has. The call code in `site/src/call.ts` does not read the
+  counters of a call with one connection while nothing is happening. The
+  page does: 20 times a second for the picture, and once a second for the
+  numbers it shows.
 - **Rejected:** treating every reading as fresh.
 - **Why:** Chromium keeps a statistics report for up to 50 ms and returns
   the same one to every call in that time. With the counters now read 50
@@ -1036,8 +1041,9 @@ was rejected, and why. Newest entries are at the bottom of each section.
   warm switch look up to 50 ms longer than it was, on a number that is
   itself only a few tens of milliseconds. The wait for a fresh reading
   happens after the audio has been switched, so it never delays the
-  switch. A cold call reads nothing beforehand, so its first reading is
-  fresh and its offer is not kept waiting.
+  switch. For a cold call the call code reads nothing beforehand, but the
+  page does, and often. If the browser still keeps the page's last report
+  when a move starts, the offer waits for a fresh one, up to about 50 ms.
 
 ### 2026-12-24: What a standby costs is measured as traffic, not as processor time
 
@@ -1047,10 +1053,10 @@ was rejected, and why. Newest entries are at the bottom of each section.
   it counts false alarms.
 - **Rejected:** reporting processor use of the media servers.
 - **Why:** traffic is the cost that is certain and exact: every packet
-  goes twice. Processor use of one call is a fraction of a percent on this
-  machine and drowns in the noise of Docker Desktop. A number that mostly
-  measures noise would look like a result and not be one. It is listed as
-  not measured.
+  goes twice. Processor use of one call was not measured. It is expected
+  to be small next to the noise of Docker Desktop on this machine. A
+  number that mostly measures noise would look like a result and not be
+  one. It is listed as not measured.
 
 ### 2026-12-24: The standby is played only after it has had audio for as long as the primary had none
 
@@ -1059,8 +1065,10 @@ was rejected, and why. Newest entries are at the bottom of each section.
   primary has been silent for 100 ms and the standby has had unbroken
   audio for at least those 100 ms. Every such switch is noted as a move
   under way, also when the primary has not delivered a single packet yet.
-  The tests now check which connection a page plays, before and after
-  every failure.
+  The tests in `tests/standby.spec.ts` now check which connection a page
+  plays before and after a failure, except before the first crash and
+  after the second one in the test with two crashes. The measurement
+  checks it before every failure.
 - **Rejected:** the first rule, "the primary is silent and the standby's
   newest packet is fresh". Also rejected: never judging a primary that has
   not delivered anything yet.
@@ -1086,7 +1094,7 @@ was rejected, and why. Newest entries are at the bottom of each section.
   use, a new room is refused with a message. Joining a room that exists is
   never refused for that reason. A call that has lasted too long is ended,
   and both people are told why with the code `time-limit`. The page asks
-  the coordinator for the limits and shows them next to the Join button.
+  the coordinator for the limits and shows them under the picture.
 - **Rejected:** limits in the web server by address (so many requests per
   IP). Keeping a room's start time in Redis. Accounts and logins.
 - **Why:** the coordinator is the only part that knows what a room is, so
@@ -1113,7 +1121,7 @@ was rejected, and why. Newest entries are at the bottom of each section.
 - **Chosen:** three brakes in signaling. `ALLOWED_ORIGINS` names the web
   pages that may connect, and a WebSocket from any other page is refused
   before it is accepted. `MAX_CLIENTS` caps the connections that are open
-  at once. A connection that is in no room for a minute is closed. The
+  at once. A connection that is in no room is closed within a minute. The
   first two are off unless set.
 - **Rejected:** a token the page has to show. Treating the origin check
   as security.
@@ -1139,8 +1147,12 @@ was rejected, and why. Newest entries are at the bottom of each section.
   certbot needs a renewal job and a reload hook, which is more to get
   wrong than one container that does it by itself. A tunnel carries web
   traffic only, and the audio needs UDP ports of its own, so the machine
-  must be reachable directly anyway. Browsers refuse a self-signed
-  certificate.
+  must be reachable directly anyway. A browser does not offer to accept a
+  self-signed certificate for a WebSocket or a request that a page on
+  another address makes. The statements about tunnels and browsers in
+  this entry were not checked for this project, and getting a certificate
+  from Let's Encrypt was not tried. Check them before you rely on them.
+  `deploy/README.md` lists what was checked and what was not.
 
 ### 2026-12-24: The machine's name comes from a free wildcard DNS service
 
@@ -1151,7 +1163,10 @@ was rejected, and why. Newest entries are at the bottom of each section.
 - **Why:** a certificate needs a name, and the project must cost nothing.
   The risk is written in the instructions: many people share that name,
   and Let's Encrypt limits certificates per shared name. Any other name
-  works by changing one line.
+  works by changing one line. The statements about `sslip.io`,
+  certificates and Let's Encrypt in this entry were not checked for this
+  project. Check them before you rely on them. `deploy/README.md` lists
+  what was checked and what was not.
 
 ### 2026-12-24: One compose file for both, with variables
 
@@ -1185,9 +1200,9 @@ was rejected, and why. Newest entries are at the bottom of each section.
 - **Why:** watching a real media server die under a real call is the
   point of the page. The switch only reaches the media server of a room
   whose name the caller knows, at most once every two seconds, and never
-  a media server that started less than twelve seconds ago. Other calls
-  on the crashed server are moved, which is what the project is for. Someone who keeps pressing can
-  make the demo unpleasant for others. That is accepted for a demo and
+  a media server that connected to the coordinator less than twelve
+  seconds ago. Other calls on the crashed server are moved, which is what
+  the project is for. Someone who keeps pressing can make the demo unpleasant for others. That is accepted for a demo and
   can be switched off with one line.
 
 ## A page that shows the system instead of describing it

@@ -1,8 +1,8 @@
 # Putting Undrop on one public machine
 
 This is a plan. **It has not been carried out on a real machine.** What was
-checked on a developer's computer is listed at the end. Everything else is
-marked as not verified.
+checked on a developer's computer is listed at the end. Treat everything
+else in this plan as not checked.
 
 The goal: the page at `https://undrop.vercel.app` talks to a real Undrop
 system, so that anyone can join a call from two devices, crash a media
@@ -15,20 +15,22 @@ One small Linux machine with:
 - a public IPv4 address,
 - TCP ports 80 and 443 open (the page, the WebSocket, and the certificate),
 - UDP ports 40001, 40002 and 40003 open (the audio),
-- about 1 GB of memory. All eight containers together use far less, but
-  building the images needs more for a short time.
+- about 1 GB of memory. This is an estimate: how much the eight containers
+  use together was not measured. Building the images is expected to need
+  the most.
 
 ## What it costs
 
-The software costs nothing: Docker, Caddy, the certificate from Let's
-Encrypt and the `sslip.io` name are all free. The only thing that can cost
-money is the machine.
+The software should cost nothing: Docker, Caddy, the certificate from
+Let's Encrypt and the `sslip.io` name are all offered for free. This was
+not checked for this project, so read each one's terms. The machine is the
+only part that is expected to cost money.
 
-Many "free hosting" offers do not fit, because they only pass web traffic
-on to a container. Undrop also needs three UDP ports of its own for the
-audio. It needs a real virtual machine with a public address. Some cloud
-providers have a free tier with such a machine. Their terms change, so
-read them before signing up. None was tried for this project.
+A "free hosting" offer that only passes web traffic on to a container does
+not fit. Undrop also needs three UDP ports of its own for the audio. It
+needs a real virtual machine with a public address. Some cloud providers
+have a free tier with such a machine. Their terms change, so read them
+before signing up. None was tried for this project.
 
 ## What it adds to the system
 
@@ -50,24 +52,29 @@ browser  --audio over UDP 40001 to 40003-->  media-1, media-2, media-3
   | Setting | Value | What it stops |
   |---|---|---|
   | `MAX_ROOMS` | 4 | More than four calls at once. A fifth room is refused with a message. |
-  | `MAX_CALL_SECONDS` | 300 | A call that never ends. After five minutes both people are told and the call is closed. |
+  | `MAX_CALL_SECONDS` | 300 | A room that never ends. Five minutes after the first person entered it, everyone in it is told and the call is closed. A restart of the coordinator starts the five minutes again. |
   | `MAX_CLIENTS` | 24 | More than 24 browser tabs connected to signaling at once. |
   | `ALLOWED_ORIGINS` | the two pages | Other websites using this machine through their visitors' browsers. |
   | built in | 64 KB | Oversized messages to signaling. |
   | built in | 60 seconds | A connection to signaling that never joins a room. |
-  | built in | 2 and 12 seconds | The crash button: one crash every two seconds, and none of a media server that started less than twelve seconds ago. |
+  | built in | 2 and 12 seconds | The crash button: one crash every two seconds, and none of a media server that has been connected to the coordinator for less than twelve seconds. |
 
   These are limits against waste, not a security system. A program that is
   not a browser can pretend to be any page, and someone determined can
   keep the four call slots busy. For a demonstration that is acceptable.
-  There are no user accounts and nothing is stored.
+  There are no user accounts. No audio is recorded, and call state is kept
+  in memory only. The containers' logs do hold room names and callers'
+  network addresses. Docker normally keeps these logs until the containers
+  are removed.
 
 ## Steps
 
 Replace `203.0.113.7` with the machine's public address everywhere.
 
-1. **Get a machine.** Any provider works. Use an Ubuntu 24.04 image on an
-   x86-64 machine. Note its public IPv4 address.
+1. **Get a machine.** Any provider that gives a virtual machine with a
+   public IPv4 address and lets you open UDP ports should work. None was
+   tried. Use an Ubuntu 24.04 image on an x86-64 machine. Note its public
+   IPv4 address.
 
 2. **Open the ports** in the provider's firewall (often called a security
    list or security group): TCP 80, TCP 443 and UDP 40001 to 40003, from
@@ -108,8 +115,9 @@ Replace `203.0.113.7` with the machine's public address everywhere.
    ```
 
    `sslip.io` is a free service that needs no account: any name of the
-   form `203-0-113-7.sslip.io` points to the address written in it. A
-   domain of your own works the same way.
+   form `203-0-113-7.sslip.io` points to the address written in it. None
+   of this was checked for this project. A domain of your own works the
+   same way.
 
 6. **Start it.**
 
@@ -128,7 +136,7 @@ Replace `203.0.113.7` with the machine's public address everywhere.
 
    It should answer with three media servers, all `"up":true`, and the
    limits. Then open `https://203-0-113-7.sslip.io/` in a browser. The page
-   must say "Live" above the drawing.
+   must say "Live system at" on the picture.
 
 8. **Point the public page at it.** On your own computer, in
    `site/static/config.js`:
@@ -152,10 +160,18 @@ set `UNDROP_BACKEND` to `""` again and push.
 
 - **The certificate does not arrive.** Caddy needs ports 80 and 443
   reachable from the internet and the name pointing to this machine. Look
-  at `sudo docker compose logs caddy`. Let's Encrypt also limits how many
-  certificates it gives out per week under one shared name. If the log
-  says so for `sslip.io`, use another free name service or a domain of
-  your own, and put that name in `PUBLIC_HOST`.
+  at Caddy's log. Run this in the `undrop` folder, like the command of
+  step 6:
+
+  ```
+  sudo docker compose --env-file deploy/public.env -f docker-compose.yml -f deploy/docker-compose.public.yml logs caddy
+  ```
+
+  Let's Encrypt also has limits on how many certificates it gives out for
+  names under one shared domain. They were not checked for this project,
+  so read its documentation. If the log says so for `sslip.io`, use
+  another free name service or a domain of your own, and put that name in
+  `PUBLIC_HOST`.
 - **The page joins but stays on "Connecting".** The audio ports are not
   reachable. Check the provider's firewall for UDP 40001 to 40003, and
   check that `ADVERTISED_IPS` is the public address. Some images also have
@@ -189,9 +205,13 @@ Checked on a developer's computer:
 
 Not verified:
 
-- Anything on a real machine with a real address: the certificate from
-  Let's Encrypt, the provider's firewall, audio across the internet, and
-  how the machine's own firewall treats Docker's ports.
+- Anything on a real machine with a real address: an `sslip.io` name that
+  points to the machine, the certificate from Let's Encrypt, the
+  provider's firewall, audio across the internet, and how the machine's
+  own firewall treats Docker's ports.
+- The package names in step 3, and the login name `ubuntu`, which depends
+  on the provider's image.
+- The steps from a fresh clone from GitHub.
 - The public page on its own address using this backend from end to end.
   Only the header that allows it was checked.
 - Whether 1 GB of memory with swap is enough to build, and how long it

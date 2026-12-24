@@ -31,15 +31,17 @@ The TypeScript types are in `signaling/src/protocol.ts` and
 
 Address: `ws://localhost:8080/ws` (the web server passes it on to signaling).
 
-Signaling can be told to accept fewer connections. All three settings are
-off unless they are set:
+Signaling can be told to accept fewer connections. Two settings are off
+unless they are set, and one rule is always on:
 
 - `ALLOWED_ORIGINS`: the web pages that may connect, separated by commas.
-  A connection from any other page is refused with HTTP 403.
+  A connection from any other page, or one that names no page at all, is
+  refused with HTTP 403.
 - `MAX_CLIENTS`: how many connections may be open at once. One more is
   refused with HTTP 503.
-- A connection that has been in no room for a minute is closed. This one
-  is always on.
+- A connection that is in no room is closed within a minute. It is
+  checked every 20 seconds and closed at the third check in a row that
+  finds it in no room. This one is always on.
 
 ### Browser to signaling
 
@@ -49,6 +51,8 @@ off unless they are set:
 | `{"type":"answer","node":"media-1","sdp":"..."}` | My SDP answer to the offer from this media server. |
 | `{"type":"candidate","node":"media-1","candidate":"candidate:...","mid":"audio"}` | One of my ICE candidates, for my connection to this media server. |
 | `{"type":"leave"}` | Take me out of the room. Closing the socket means the same. |
+
+Signaling closes a connection that sends a message of more than 64 KB.
 
 ### Signaling to browser
 
@@ -96,12 +100,13 @@ Signaling connects and keeps retrying once a second.
 There is one message:
 
 ```json
-{"type":"to-peer","peer":"p1","message":{"type":"offer","node":"media-1","sdp":"..."},"final":false}
+{"type":"to-peer","peer":"p1","message":{"type":"offer","node":"media-1","sdp":"..."}}
 ```
 
 It means: give `message` to the browser of this peer. Signaling does not
-look inside `message`. If `final` is true, the peer is no longer in a room,
-and signaling forgets it.
+look inside `message`. With `"final":true` next to `message`, the peer is
+no longer in a room, and signaling forgets it. The field `final` is only
+present when it is true.
 
 ## Link 3: coordinator and media server (the control link)
 
@@ -148,11 +153,16 @@ Every message except `hello`, `heartbeat` and `crash` names a `room` and a
   audio from both. If no second media server is running, the room has no
   standby until one comes back.
 - A media server adds and removes peers only when told to.
-- **A media server is treated as gone in two cases.** Its control link
+- **A media server is treated as gone in three cases.** Its control link
   closes, which is what a dead process looks like. Or nothing arrives from
   it for 1000 ms (`HEARTBEAT_TIMEOUT_MS`), which is what a frozen process
   or a cut network looks like. In the second case the coordinator closes
-  the link itself.
+  the link itself. Or the coordinator has just started, and the media
+  server has still not said `hello` 5 seconds after the coordinator first
+  tried to connect to it (`START_GRACE_MS` in
+  `coordinator/src/media-node.ts`). The third case is for the rooms that
+  a restarted coordinator read from Redis: they do not wait longer than
+  that for a media server that is not there.
 - **A room whose primary is gone is moved.** If the room has a standby that
   is running, the standby becomes the primary. The coordinator writes that
   to Redis and tells every peer `moved`. Nothing is sent to the media
@@ -161,14 +171,20 @@ Every message except `hello`, `heartbeat` and `crash` names a `room` and a
   writes the room with its new primary to Redis, tells every peer `moved`,
   and sends the new media server a `join` for every peer. From there it is
   a normal call setup: offer, answer, candidates. This is the cold path.
-  Either way the old media server is sent a `leave` for every peer, in
-  case it is still alive.
+  Either way the old media server gets a `leave` for every peer only if
+  its link is open at that moment. That is the case when it restarted and
+  has just said `hello`. Otherwise it is told when it connects again: its
+  `hello` lists the peers it still holds, and it gets a `leave` for each
+  one whose room it no longer works for.
 - **A warm room that has no standby is given one** as soon as a media
   server is free for it: after its standby became the primary, after its
   standby failed, or when a media server comes back. The coordinator writes
   it to Redis, tells every peer `standby`, and sends the new standby a
   `join` for every peer. If Redis cannot be written, the room goes on
-  without a standby. A failed standby never interrupts the call.
+  without a standby. A standby that stops or goes silent never interrupts
+  the call. An `error` that a standby reports for a peer is handled like
+  one from the primary: that peer is taken out of the room with
+  `media-error`.
 - **A browser may switch to its standby before it is told.** The audio
   arrives over both connections. If the primary's has been silent for
   100 ms and the standby's has not stopped in that time, the browser
@@ -198,7 +214,7 @@ has, and the coordinator compares it with what it has in Redis.
 | A peer a media server lists that is not in its state | Sends that media server a `leave` for it. |
 | A room whose primary does not list it | The media server restarted and lost the call while the coordinator could not see it. The room is moved, as above. |
 | A room whose standby does not list it | The standby restarted. It is sent the `join` messages again. The call is not touched. |
-| A warm room without a standby, and a media server that just connected | That media server becomes the standby of the room. |
+| A warm room without a standby, and a media server that just connected | The room is given a standby by the placement rule. Usually that is the media server that just connected. |
 
 ## What the page may ask the coordinator
 
@@ -238,7 +254,11 @@ makes the primary media server of that room end its process, and answers
 | 200 | The media server was told to crash. |
 | 403 | The coordinator was not started with `ALLOW_CRASH=1`. |
 | 404 | No call is running in that room. |
-| 429 | The last crash was less than two seconds ago, or that media server started less than twelve seconds ago. |
+| 429 | The last crash was less than two seconds ago, or that media server connected to the coordinator less than twelve seconds ago. |
 
 These two addresses are the only parts of the coordinator a browser can
 reach.
+
+`GET /api/health` on the web server is passed on to signaling's
+`/healthz`, not to the coordinator. Signaling answers 200 while it has its
+link to the coordinator, and 503 while it has not.
