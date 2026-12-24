@@ -57,9 +57,18 @@ void ControlLink::accept(std::shared_ptr<rtc::WebSocket> client) {
 			socket->send(json{{"type", "hello"}, {"node", mNodeId}}.dump());
 	});
 
-	client->onMessage([this](rtc::message_variant data) {
+	client->onMessage([this, weak](rtc::message_variant data) {
 		if (!std::holds_alternative<std::string>(data))
 			return; // the protocol is text only
+
+		// A connection that has been replaced has no say any more. Its calls
+		// were already dropped, and a late "join" from it would create a peer
+		// that the new connection knows nothing about.
+		{
+			std::lock_guard<std::mutex> lock(mMutex);
+			if (mClient != weak.lock())
+				return;
+		}
 
 		json message = json::parse(std::get<std::string>(data), nullptr, false);
 		if (message.is_discarded() || !message.is_object()) {

@@ -10,6 +10,8 @@ const MEDIA_SERVER_URL = process.env.MEDIA_SERVER_URL ?? "ws://media-server:9000
 const MAX_PEERS_PER_ROOM = 2;
 const ROOM_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const PING_INTERVAL_MS = 20_000;
+// The largest message a browser may send. An SDP answer is about 1 KB.
+const MAX_MESSAGE_BYTES = 64 * 1024;
 
 // One browser tab that is connected to us.
 interface Client {
@@ -208,7 +210,7 @@ const http = createServer((request, response) => {
   response.writeHead(404).end();
 });
 
-const wss = new WebSocketServer({ server: http, path: "/ws" });
+const wss = new WebSocketServer({ server: http, path: "/ws", maxPayload: MAX_MESSAGE_BYTES });
 
 wss.on("connection", (socket) => {
   const client: Client = { socket, room: null, peerId: null, alive: true };

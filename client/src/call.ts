@@ -67,10 +67,16 @@ export class Call {
 
     socket.onopen = () => this.send({ type: "join", room });
     socket.onmessage = (event) => {
-      const message = JSON.parse(String(event.data)) as ServerMessage;
       this.work = this.work
-        .then(() => this.handle(message))
-        .catch((error) => this.end(`Call setup failed: ${describe(error)}`));
+        .then(() => {
+          // A message that was still waiting when its call ended is dropped,
+          // so it can never be applied to a later call.
+          if (this.socket !== socket) return;
+          return this.handle(JSON.parse(String(event.data)) as ServerMessage);
+        })
+        .catch((error) => {
+          if (this.socket === socket) this.end(`Call setup failed: ${describe(error)}`);
+        });
     };
     socket.onclose = () => {
       // Only a surprise if we did not close it ourselves.
@@ -120,7 +126,8 @@ export class Call {
 
   // The media server always makes the offer. We answer it.
   private async acceptOffer(sdp: string): Promise<void> {
-    if (!this.localAudio) return;
+    // One offer per join. A second one would be a server bug, not a new call.
+    if (!this.localAudio || this.connection) return;
 
     // No iceServers: there is no STUN or TURN. The media server tells us
     // directly where it can be reached.

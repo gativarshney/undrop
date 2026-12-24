@@ -367,3 +367,46 @@ was rejected, and why. Newest entries are at the bottom of each section.
   and is run with `docker compose run --rm tests`.
 - **Why:** `docker compose up` does not start it, but running it brings up
   everything it needs and waits for the health checks.
+
+## Changes after reviewing the first version
+
+### 2026-12-24: Opus is asked for as mono speech, not stereo music
+
+- **Chosen:** the offer lists Opus with `minptime=10;useinbandfec=1`.
+- **Rejected:** libdatachannel's default Opus settings, which add `stereo=1`
+  and `maxaveragebitrate=96000`.
+- **Why:** this is a voice call. A packet capture of the first version showed
+  269 bytes of audio in each packet, about 107 kbit/s in each direction,
+  because the default settings invite the browser to send stereo at a high
+  bitrate. Speech needs far less. It will also matter when many calls are run
+  at once in a later phase.
+
+### 2026-12-24: A new room enters the map only together with its first peer
+
+- **Chosen:** `MediaServer::join` builds the peer first and puts a new room in
+  the map only after the peer was added to it.
+- **Why:** in the first version the room was put in the map first. If
+  building the peer had thrown an exception, an empty room would have stayed
+  in the map for ever.
+
+### 2026-12-24: A replaced control connection is ignored
+
+- **Chosen:** when a new signaling connection arrives, messages still coming
+  from the old one are dropped.
+- **Why:** the old connection's calls are dropped at that moment. A late
+  "join" from it would create a peer that nobody would ever remove.
+
+### 2026-12-24: Browser messages are limited to 64 KB
+
+- **Chosen:** signaling sets `maxPayload` to 64 KB on its WebSocket server.
+- **Rejected:** the `ws` default of 100 MB.
+- **Why:** the largest real message, an SDP answer, is about 1 KB. There is
+  no reason to let anyone make the server hold 100 MB for one message.
+
+### 2026-12-24: The client ties every message to the call it came from
+
+- **Chosen:** a queued message is handled only if its WebSocket is still the
+  current one, and a second offer during one call is ignored.
+- **Why:** messages are handled one at a time from a queue. Without the check
+  a message that was still waiting when a call ended could, in theory, be
+  applied to the next call.

@@ -18,6 +18,11 @@ const char *const kAudioMid = "audio";
 // number they were offered, so packets can be forwarded without touching it.
 const int kOpusPayloadType = 111;
 
+// What we ask the browser's Opus encoder for: packets of at least 10 ms, and
+// in-band error correction. Stereo and a high bitrate are deliberately not
+// requested, so the browser sends mono speech at its normal voice bitrate.
+const char *const kOpusSettings = "minptime=10;useinbandfec=1";
+
 uint32_t randomSsrc() {
 	std::random_device device;
 	std::uniform_int_distribution<uint32_t> any(1, 0xFFFFFFFF);
@@ -89,21 +94,26 @@ void MediaServer::handle(const json &message) {
 
 void MediaServer::join(const std::string &roomId, const std::string &peerId) {
 	std::shared_ptr<Peer> peer;
+	bool added = false;
 	{
 		std::lock_guard<std::mutex> lock(mMutex);
-		auto &room = mRooms[roomId];
-		if (!room)
-			room = std::make_shared<Room>(roomId);
+		auto it = mRooms.find(roomId);
+		auto room = it != mRooms.end() ? it->second : std::make_shared<Room>(roomId);
 
 		// The connection is created before the peer enters the room, so a
 		// packet from the other person can never meet a half-built peer.
 		// Creating it runs no callbacks, so holding the lock here is safe.
+		// If it throws, nothing has been changed yet.
 		peer = createPeer(room, peerId);
-		if (!room->add(peer)) {
-			peer->connection->close();
-			sendError(roomId, peerId, "room is full or the peer ID is already in it");
-			return;
-		}
+		added = room->add(peer);
+		if (added)
+			mRooms[roomId] = room; // a new room enters the map only with a peer in it
+	}
+
+	if (!added) {
+		peer->connection->close();
+		sendError(roomId, peerId, "room is full or the peer ID is already in it");
+		return;
 	}
 
 	logInfo("room=" + roomId + " peer=" + peerId + " joined");
@@ -174,7 +184,7 @@ std::shared_ptr<Peer> MediaServer::createPeer(const std::shared_ptr<Room> &room,
 	// it the other person's audio. The SSRC written here is the one the
 	// browser will expect on every packet we forward to it.
 	rtc::Description::Audio audio(kAudioMid, rtc::Description::Direction::SendRecv);
-	audio.addOpusCodec(kOpusPayloadType);
+	audio.addOpusCodec(kOpusPayloadType, std::string(kOpusSettings));
 	audio.addSSRC(peer->outgoing.outSsrc(), "undrop", "undrop", "audio");
 	peer->track = peer->connection->addTrack(audio);
 
