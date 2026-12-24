@@ -116,7 +116,7 @@ main > section,
 /* ---- Headline --------------------------------------------------------------- */
 
 .hero {
-  padding-block: clamp(22px, 2.6vw, 38px) clamp(48px, 7vw, 96px);
+  padding-block: clamp(22px, 2.6vw, 38px) clamp(24px, 3vw, 44px);
 }
 
 h1,
@@ -740,8 +740,91 @@ body[data-call="off"] .readout {
   display: none;
 }
 
+/* ---- The idea in three steps, and the real run ---------------------------------- */
+
+.real {
+  background: var(--plate);
+}
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 32px clamp(28px, 5vw, 72px);
+  margin: clamp(26px, 3vw, 44px) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.steps svg {
+  display: block;
+  width: 100%;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.steps .heard {
+  fill: var(--ink);
+}
+.steps .ready {
+  fill: var(--plate);
+}
+.steps .gone {
+  stroke: var(--gone);
+  stroke-dasharray: 5 4;
+}
+.steps .loose {
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+.steps h3 {
+  margin: 18px 0 2px;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.steps p {
+  margin: 0;
+  font-size: 18px;
+}
+
+.proof {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 24px 48px;
+  margin-top: clamp(26px, 3vw, 44px);
+}
+.proof video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 2px solid var(--ink);
+}
+.built {
+  margin: 0;
+}
+.built div {
+  padding: 9px 0 11px;
+  border-top: 2px solid var(--ink);
+}
+.built dt {
+  font-size: 15px;
+}
+.built dd {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+}
+.proof figure {
+  margin: 0;
+}
+.proof figcaption {
+  max-width: 78ch;
+  margin-top: 14px;
+}
+
 /* ---- What was measured --------------------------------------------------------- */
 
+.how,
+.real,
 .measured,
 .checked,
 .open {
@@ -1165,6 +1248,27 @@ body:not([data-mode]) .case {
     font-size: 14px;
   }
 
+  .steps,
+  .proof {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Picture and words side by side, so that the three steps fit one screen. */
+  .steps li {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 18px;
+  }
+  .steps svg {
+    grid-row: 1 / 3;
+  }
+  .steps h3 {
+    margin-top: 0;
+    font-size: 20px;
+  }
+  .steps p {
+    font-size: 16px;
+  }
   .desk,
   body[data-mode="simulation"] .desk {
     grid-template-columns: minmax(0, 1fr);

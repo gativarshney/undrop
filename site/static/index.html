@@ -31,9 +31,9 @@
     <header class="top">
       <a class="wordmark" href="./" aria-label="Undrop, start page">undrop</a>
       <nav aria-label="On this page">
+        <a href="#how">How</a>
+        <a href="#real">Real run</a>
         <a href="#measured">Measured</a>
-        <a href="#checked">Checked</a>
-        <a href="#open">Not built</a>
         <a href="https://github.com/gativarshney/undrop">Code</a>
       </nav>
     </header>
@@ -242,6 +242,72 @@
             <div><dt>Packets received</dt><dd id="stat-received">0</dd></div>
             <div><dt>Jitter, ms</dt><dd id="stat-jitter">0</dd></div>
             <div><dt>Packets lost</dt><dd id="stat-lost">0</dd></div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="how" id="how" aria-labelledby="how-title">
+        <h2 id="how-title">How a call survives</h2>
+        <ol class="steps">
+          <li>
+            <svg viewBox="-2 0 304 170" role="img" aria-label="Two people joined through a first server. A second one is connected too.">
+              <path class="heard" d="M0 10h44v150H0zM256 10h44v150h-44z" />
+              <rect class="heard" x="110" y="14" width="80" height="38" />
+              <rect class="ready" x="110" y="66" width="80" height="38" />
+              <rect class="idle" x="110" y="118" width="80" height="38" />
+              <path class="heard" d="M44 27h66v12H44zM190 27h66v12h-66z" />
+              <path class="ready" d="M44 79h66v12H44zM190 79h66v12h-66z" />
+            </svg>
+            <h3>Two servers get the audio</h3>
+            <p>Each voice goes to both. Only one of them is heard.</p>
+          </li>
+          <li>
+            <svg viewBox="-2 0 304 170" role="img" aria-label="The first server is gone and its cords hang loose. The second is still connected.">
+              <path class="heard" d="M0 10h44v150H0zM256 10h44v150h-44z" />
+              <rect class="gone" x="110" y="14" width="80" height="38" />
+              <rect class="ready" x="110" y="66" width="80" height="38" />
+              <rect class="idle" x="110" y="118" width="80" height="38" />
+              <path class="loose" d="M44 33q26 0 28 24M256 33q-26 0 -28 24" />
+              <path class="ready" d="M44 79h66v12H44zM190 79h66v12h-66z" />
+            </svg>
+            <h3>One of them dies</h3>
+            <p>The second one still gets both voices.</p>
+          </li>
+          <li>
+            <svg viewBox="-2 0 304 170" role="img" aria-label="The second server carries the call. A third one is connected as the new standby.">
+              <path class="heard" d="M0 10h44v150H0zM256 10h44v150h-44z" />
+              <rect class="gone" x="110" y="14" width="80" height="38" />
+              <rect class="heard" x="110" y="66" width="80" height="38" />
+              <rect class="ready" x="110" y="118" width="80" height="38" />
+              <path class="loose" d="M44 33q26 0 28 24M256 33q-26 0 -28 24" />
+              <path class="heard" d="M44 79h66v12H44zM190 79h66v12h-66z" />
+              <path class="ready" d="M44 131h66v12H44zM190 131h66v12h-66z" />
+            </svg>
+            <h3>The other takes over</h3>
+            <p>Both browsers play it. A third server becomes the new standby.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="real" id="real" aria-labelledby="real-title">
+        <h2 id="real-title">The real system, really killed</h2>
+        <div class="proof">
+          <figure>
+            <video controls muted playsinline preload="none" width="1200" height="700" poster="real-run.jpg" aria-describedby="real-note">
+              <source src="real-run.webm" type="video/webm" />
+              <source src="real-run.mp4" type="video/mp4" />
+            </video>
+            <figcaption id="real-note">
+              Recorded on 25 December 2026 at real speed, on one computer, with a test tone. The video has no sound.
+              The move is too fast to see. The number on the cord is the silence this browser measured.
+            </figcaption>
+          </figure>
+          <dl class="built">
+            <div><dt>Audio servers</dt><dd>C++17, libdatachannel</dd></div>
+            <div><dt>Control and call setup</dt><dd>TypeScript on Node.js</dd></div>
+            <div><dt>Memory</dt><dd>Redis</dd></div>
+            <div><dt>This page</dt><dd>TypeScript, WebRTC</dd></div>
+            <div><dt>Runs in</dt><dd>Docker Compose</dd></div>
           </dl>
         </div>
       </section>

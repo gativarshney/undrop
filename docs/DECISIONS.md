@@ -1374,3 +1374,15 @@ Replaced by "The page looks like a telephone exchange".
 - **Rejected:** making the picture during the build.
 - **Why:** it would need a browser in the build. The picture must be taken
   again by hand when the look of the page changes.
+
+### 2026-12-25: The idea in three pictures, and a video of the real system
+
+- **Chosen:** after the picture one can play with, the page shows the idea
+  in three small drawings, then a video of the real system while its server
+  is killed, then what it is built with. The menu leads to these parts.
+- **Rejected:** a public backend, because it costs money. A longer text.
+  A video that starts by itself.
+- **Why:** on the public page only the simulation can be played with, so
+  nothing there showed the real system at work. The video is one run at
+  real speed and says so. The results below it still come from 30 failures
+  of each kind. It is loaded only when someone presses play.
