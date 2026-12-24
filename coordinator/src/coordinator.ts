@@ -3,6 +3,12 @@ import type { Store } from "./store";
 
 export const MAX_PEERS_PER_ROOM = 2;
 
+// A media server is only crashed on request after it has run this long.
+// Docker starts a crashed container again at once, but it waits longer and
+// longer if the container keeps dying within ten seconds of its start. With
+// this rest the crash switch can never push a media server into that.
+export const CRASH_REST_MS = 12_000;
+
 // Everything the coordinator knows about one running call. This object, as
 // JSON, is exactly what is kept in Redis.
 export interface Room {
@@ -17,6 +23,8 @@ export interface Room {
 export interface NodeLink {
   readonly id: string;
   isUp(): boolean;
+  // How long it has been connected, in milliseconds. 0 while it is not.
+  upForMs(): number;
   // Does nothing while the media server is not connected.
   send(request: MediaRequest): void;
 }
@@ -175,14 +183,16 @@ export class Coordinator {
     }
   }
 
-  // Makes the media server that carries a room end its own process. Returns
-  // the name of that media server, or null if the room is not known.
-  crashNodeOf(roomName: string): string | null {
-    const room = this.rooms.get(roomName);
-    if (!room) return null;
-    console.log(`room=${roomName} asked for a crash of ${room.primary}`);
-    this.nodes.get(room.primary)?.send({ type: "crash" });
-    return room.primary;
+  // Makes the media server that carries a room end its own process.
+  // Returns the name of that media server. Returns "no-room" if the room is
+  // not known, and "too-soon" if that media server has only just started.
+  crashNodeOf(roomName: string): string {
+    const node = this.nodes.get(this.rooms.get(roomName)?.primary ?? "");
+    if (!node) return "no-room";
+    if (node.upForMs() < CRASH_REST_MS) return "too-soon";
+    console.log(`room=${roomName} asked for a crash of ${node.id}`);
+    node.send({ type: "crash" });
+    return node.id;
   }
 
   async nodeEvent(nodeId: string, event: PeerEvent): Promise<void> {

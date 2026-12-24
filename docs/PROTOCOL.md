@@ -175,7 +175,7 @@ makes the media server that carries that room end its process, and answers
 | 200 | The media server was told to crash. |
 | 403 | The coordinator was not started with `ALLOW_CRASH=1`. |
 | 404 | No call is running in that room. |
-| 429 | The last crash was less than two seconds ago. |
+| 429 | The last crash was less than two seconds ago, or that media server started less than twelve seconds ago. |
 
 These two addresses are the only parts of the coordinator a browser can
 reach.

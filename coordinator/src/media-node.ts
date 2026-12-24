@@ -30,6 +30,7 @@ export interface MediaNodeHandlers {
 export class MediaNode {
   private socket: WebSocket | null = null;
   private up = false;
+  private upSince = 0;
   private silenceTimer: NodeJS.Timeout | undefined;
 
   constructor(
@@ -47,6 +48,10 @@ export class MediaNode {
   // True once the media server has said hello on a connection that is open.
   isUp(): boolean {
     return this.up;
+  }
+
+  upForMs(): number {
+    return this.up ? Date.now() - this.upSince : 0;
   }
 
   send(request: MediaRequest): void {
@@ -89,6 +94,7 @@ export class MediaNode {
           return;
         }
         this.up = true;
+        this.upSince = Date.now();
         console.log(`node ${this.id}: connected, it holds ${event.peers.length} peer(s)`);
         this.handlers.onHello(event.peers);
         return;

@@ -26,10 +26,14 @@ class FakeStore implements Store {
 
 class FakeNode implements NodeLink {
   up = true;
+  upFor = 60_000;
   readonly sent: MediaRequest[] = [];
   constructor(readonly id: string) {}
   isUp(): boolean {
     return this.up;
+  }
+  upForMs(): number {
+    return this.up ? this.upFor : 0;
   }
   send(request: MediaRequest): void {
     if (this.up) this.sent.push(request);
@@ -222,7 +226,16 @@ test("a crash request reaches the media server that carries the room", async () 
 
   assert.equal(coordinator.crashNodeOf("b"), "media-2");
   assert.deepEqual(nodes.get("media-2")!.sent.at(-1), { type: "crash" });
-  assert.equal(coordinator.crashNodeOf("nobody-here"), null);
+  assert.equal(coordinator.crashNodeOf("nobody-here"), "no-room");
+});
+
+test("a media server that has only just started is not crashed on request", async () => {
+  const { coordinator, nodes } = setUp();
+  await coordinator.join("a", "a1");
+  nodes.get("media-1")!.upFor = 3000;
+
+  assert.equal(coordinator.crashNodeOf("a"), "too-soon");
+  assert.equal(nodes.get("media-1")!.sent.some((request) => request.type === "crash"), false);
 });
 
 test("a new coordinator picks up the calls of the old one", async () => {

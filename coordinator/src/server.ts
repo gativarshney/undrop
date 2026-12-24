@@ -15,8 +15,9 @@ const HEARTBEAT_TIMEOUT_MS = Number(process.env.HEARTBEAT_TIMEOUT_MS ?? 1000);
 // ALLOW_CRASH=1 switches on "POST /crash?room=name", which makes the media
 // server carrying that room end its process. It is for showing a failure.
 const ALLOW_CRASH = process.env.ALLOW_CRASH === "1";
-// The shortest time between two such crashes, so that the switch cannot be
-// used to keep every media server down.
+// The shortest time between two such crashes. Together with the rest every
+// media server gets after a start (CRASH_REST_MS in coordinator.ts), this
+// keeps the switch from being used to hold all of them down.
 const CRASH_PAUSE_MS = 2000;
 
 // ---- One thing at a time ------------------------------------------------------
@@ -80,7 +81,10 @@ const http = createServer((request, response) => {
     if (!ALLOW_CRASH) return reply(403, { error: "The crash switch is off on this system." });
     if (Date.now() - lastCrashAt < CRASH_PAUSE_MS) return reply(429, { error: "Wait a moment before the next crash." });
     const node = coordinator.crashNodeOf(url.searchParams.get("room") ?? "");
-    if (node === null) return reply(404, { error: "No call is running in that room." });
+    if (node === "no-room") return reply(404, { error: "No call is running in that room." });
+    if (node === "too-soon") {
+      return reply(429, { error: "That media server has only just started. Try again in a few seconds." });
+    }
     lastCrashAt = Date.now();
     return reply(200, { node });
   }

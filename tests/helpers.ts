@@ -97,12 +97,17 @@ export async function movesOf(page: Page): Promise<Move[]> {
   return page.evaluate(() => [...(window as any).undrop.moves()]);
 }
 
-// Makes the media server that carries `room` end its own process.
+// Makes the media server that carries `room` end its own process. The
+// coordinator refuses while that media server has only just started, so
+// this asks until it agrees.
 export async function crashServerOf(room: string): Promise<string> {
-  const response = await fetch(`${baseURL}/api/crash?room=${encodeURIComponent(room)}`, { method: "POST" });
-  const answer = (await response.json()) as { node?: string; error?: string };
-  if (!response.ok || !answer.node) throw new Error(`crash request failed: ${response.status} ${answer.error}`);
-  return answer.node;
+  for (;;) {
+    const response = await fetch(`${baseURL}/api/crash?room=${encodeURIComponent(room)}`, { method: "POST" });
+    const answer = (await response.json()) as { node?: string; error?: string };
+    if (response.ok && answer.node) return answer.node;
+    if (response.status !== 429) throw new Error(`crash request failed: ${response.status} ${answer.error}`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
 }
 
 // Waits until every media server is connected to the coordinator again.

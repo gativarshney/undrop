@@ -816,7 +816,8 @@ was rejected, and why. Newest entries are at the bottom of each section.
   media server of that room a `crash` message, and the media server calls
   `_Exit`, which ends the process on the spot. Both sides obey only when
   started with `ALLOW_CRASH=1`. The coordinator allows one crash every two
-  seconds. The compose file switches it on. The tests also still freeze and
+  seconds, and none of a media server that has been running for less than
+  twelve seconds. The compose file switches it on. The tests also still freeze and
   kill containers from outside, through Docker.
 - **Rejected:** no switch, so a failure can only be made from a terminal.
   A switch that names the media server to crash. A simulated failure where
@@ -831,5 +832,9 @@ was rejected, and why. Newest entries are at the bottom of each section.
   the people in a call know its name, so a stranger cannot aim at someone
   else's call. Naming a server directly would let anyone take all of them
   down in turn. Off unless switched on, because a public server must be
-  able to run without it.
+  able to run without it. The twelve seconds exist because of Docker:
+  it restarts a crashed container at once, but waits longer each time if
+  the container keeps dying within ten seconds of its start. The first run
+  of the measurement hit exactly that after 19 crashes, when a restart took
+  more than half a minute.
 

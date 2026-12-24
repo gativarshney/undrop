@@ -51,7 +51,12 @@ test("a call moves to another media server when its own one crashes", async ({ b
     expectAudioFlowing(dave, "dave on another server", 12),
   ]);
   await alice.waitForTimeout(2000);
-  await alice.click("#crash-server");
+  // The coordinator refuses to crash a media server that has only just
+  // started, so the button is pressed until it agrees.
+  await expect(async () => {
+    await alice.click("#crash-server");
+    await expect(alice.locator("#crash-note")).toHaveText("Asked media-1 to end its process.", { timeout: 1000 });
+  }).toPass({ timeout: 20_000 });
 
   // The call is now on media-3: media-2 already has a call, media-3 has
   // none. Nobody pressed Join. Both are still in the room.
