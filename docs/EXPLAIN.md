@@ -381,18 +381,112 @@ coordinator compares the lists with what Redis said and repairs the
 differences, for example a person who closed their tab in the meantime.
 This is `Coordinator.signalingHello()` and `Coordinator.nodeHello()`.
 
-**A media server stops.** The operating system closes its control link, so
-the coordinator knows at once (`MediaNode` calls `Coordinator.nodeDown()`).
-The calls on that media server end, and the people in them are told why.
-Calls on the other two are not touched. People can join again straight
-away and are placed on a media server that is running.
-
-Moving the call to another media server by itself, without hanging up, is
-the next phase and is not built yet.
+**A media server fails.** Its calls are moved to another media server.
+The next section follows that step by step.
 
 **A media server is left without a coordinator.** It keeps its calls for 30
 seconds and then drops them. With no coordinator, nobody could ever tell it
 that a call has ended.
+
+## When a media server fails: moving the call
+
+Alice and Bob are talking through `media-1`. It dies. This is what happens
+until they hear each other again. Nobody presses anything.
+
+### 1. Noticing
+
+There are two ways a media server can be gone, and they look different.
+
+**Its process died.** The operating system closes every connection the
+process had, within milliseconds. The coordinator's control link to
+`media-1` closes, and that is all the coordinator needs to know. This is
+the `close` handler in `coordinator/src/media-node.ts`.
+
+**It froze, or its network was cut.** Nothing closes. The connection just
+goes quiet, and a quiet connection looks exactly like an idle one. For this
+case every media server sends `{"type":"heartbeat"}` every 250 ms, from the
+loop at the end of `main()` in `media-server/src/main.cpp`. The coordinator
+restarts a timer on every message. If 1000 ms pass with nothing, it closes
+the link itself (`MediaNode.heard()`), which leads to the same place as the
+first case.
+
+Both end in `Coordinator.nodeDown()`.
+
+**Why not let the browsers notice?** A browser also sees that its audio
+stopped. But it needs several seconds to be sure the connection is dead and
+not just having a bad moment. The coordinator knows within a second at
+worst, and it knows for every call on that server at once.
+
+### 2. Choosing a new media server
+
+`Coordinator.moveRoom()` in `coordinator/src/coordinator.ts` picks the
+running media server with the fewest rooms, the same rule as for a new
+call, but never the one that just failed. Say it picks `media-2`.
+
+It writes the room to Redis with `media-2` as its media server, before
+telling anyone. If there is no other media server, or Redis cannot be
+written, the call ends and both people are told why.
+
+### 3. Telling everyone
+
+Three kinds of message go out, for each person in the room:
+
+- To the browser: `{"type":"moved","from":"media-1","node":"media-2"}`.
+- To `media-2`: `{"type":"join","room":"demo","peer":"<id>"}`. This is the
+  same message as for a normal join. `media-2` does not know it is taking
+  over a call.
+- To `media-1`: a `leave`, in case it is alive after all and still holds
+  the call. A media server that was only frozen needs this when it wakes up.
+
+### 4. The browser connects again
+
+In `site/src/call.ts`, `Call.startMove()` handles `moved`. It reads from
+the old connection when the last audio packet arrived, then closes that
+connection. The room, the signaling WebSocket and the microphone stay as
+they are.
+
+`media-2` now sends an offer, exactly as in steps 2 to 5 at the top of this
+document: offer and answer, ICE, DTLS, SRTP. `Call.openLeg()` answers it
+with a new connection. Each connection to one media server lives in its own
+object, a `Leg` in `site/src/leg.ts`, so nothing of the old one can leak
+into the new one.
+
+This is called a **cold reconnect**: nothing was prepared before the
+failure, so the whole connection is built after it.
+
+### 5. Audio is back
+
+Bob's browser sends audio to `media-2` as soon as its new connection
+stands, and `media-2` forwards it to Alice as soon as hers stands. So Alice
+hears Bob again only when both have finished connecting.
+
+`Call.watchForFirstPacket()` waits for the first audio packet on the new
+connection and works out how long the silence was. The page shows that
+number, and the measurements in [RESULTS.md](RESULTS.md) are made of it.
+
+### What can go wrong on the way
+
+- **The old media server sends something late.** The coordinator drops
+  offers and candidates from a media server the room has left, in
+  `Coordinator.nodeEvent()`. So a browser never gets an old offer after a
+  `moved`.
+- **The new media server dies too.** The room is moved again, the same way.
+- **The frozen media server wakes up.** It connects to the coordinator
+  again and lists the people it still holds. The coordinator sees that the
+  room is elsewhere now and tells it to drop them (`Coordinator.nodeHello()`).
+- **The crashed media server starts again.** Docker restarts it. It comes
+  back empty and gets new calls like any other.
+
+### Trying it
+
+On the page at `http://localhost:8080`, in a call, press **Crash the media
+server carrying this call**. The page asks the coordinator, the coordinator
+tells that media server to end its process, and the media server calls
+`_Exit`, which stops it on the spot with no cleanup (`MediaServer::crash()`).
+Everything after that is the system reacting to a real failure.
+
+To freeze one instead, find it in the drawing and run for example
+`docker compose pause media-1`, and later `docker compose unpause media-1`.
 
 ## What RTCP does and does not do here
 
