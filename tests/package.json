@@ -1,0 +1,13 @@
+{
+  "name": "undrop-tests",
+  "version": "0.1.0",
+  "private": true,
+  "description": "End-to-end test for Undrop: two real browsers join a room and must hear each other.",
+  "license": "MIT",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

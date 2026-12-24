@@ -312,3 +312,58 @@ was rejected, and why. Newest entries are at the bottom of each section.
   not be opened, neither existed yet, so the page was never told and stayed
   on "Asking for the microphone" with Join switched off. The automated test
   found it. There is now a test for a refused microphone.
+
+## Tests
+
+### 2026-12-24: Playwright with Chromium and a fake microphone
+
+- **Chosen:** `@playwright/test` 1.66.1 in the official Playwright Docker
+  image, which already contains Chromium. Chromium is started with
+  `--use-fake-device-for-media-stream` (a fake microphone that beeps) and
+  `--use-fake-ui-for-media-stream` (answers the permission question).
+- **Rejected:** installing browsers on the developer's machine, and testing
+  the servers with hand-written fake WebRTC clients.
+- **Why:** a real browser is the only client that matters. In a container the
+  test runs the same on any machine and installs nothing on it.
+
+### 2026-12-24: What "hearing each other" means in the test
+
+- **Chosen:** the test reads the browser's own statistics (`getStats`). For
+  10 seconds, once a second, the count of received audio packets must be
+  higher than at the sample before. At the end, `totalAudioEnergy` must be
+  above zero and must have risen.
+- **Rejected:** only checking that the connection state is "connected", or
+  only checking the packet count at the end.
+- **Why:** a connection can be "connected" while no audio flows, and a single
+  final count would hide a pause in the middle. Audio energy above zero shows
+  the packets carry sound and not silence.
+
+### 2026-12-24: No retries, one test at a time
+
+- **Chosen:** `retries: 0` and `workers: 1`.
+- **Why:** a test that passes only on a second try is a failure that should
+  be seen. Running one at a time keeps the timing of one test from disturbing
+  another.
+
+### 2026-12-24: The test browser shares the web server's network
+
+- **Chosen:** the `tests` service has `network_mode: "service:client"`, so
+  the browser opens `http://localhost:8080`, the same address a person uses.
+- **Rejected:** (1) opening `http://client:8080` with Chromium's
+  `--unsafely-treat-insecure-origin-as-secure` flag, (2) serving the page
+  over https with a self-signed certificate.
+- **Why:** a browser offers the microphone only to pages on https or on
+  localhost. Option 1 was tried first: with Chromium 161 in the Playwright
+  image the page was still not treated as secure and `navigator.mediaDevices`
+  did not exist. Option 2 adds certificates that nothing else needs.
+- **Cost:** in the test, audio goes from container to container. The path
+  through the port that Docker publishes on 127.0.0.1, which a browser on
+  the host uses, is not covered by the automated test. It was checked by
+  hand.
+
+### 2026-12-24: The test is a compose service with a profile
+
+- **Chosen:** `tests` is in `docker-compose.yml` under the profile `test`,
+  and is run with `docker compose run --rm tests`.
+- **Why:** `docker compose up` does not start it, but running it brings up
+  everything it needs and waits for the health checks.

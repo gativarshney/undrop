@@ -50,3 +50,19 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # The automated test. It has a profile, so "docker compose up" leaves it
+  # alone. "docker compose run --rm tests" starts it and what it depends on.
+  tests:
+    profiles: ["test"]
+    build: ./tests
+    init: true
+    # Share the web server's network, so the test browser opens the page at
+    # http://localhost:8080 exactly as a person does. A browser only allows
+    # the microphone on https or on localhost.
+    network_mode: "service:client"
+    environment:
+      BASE_URL: http://localhost:8080
+    depends_on:
+      client:
+        condition: service_healthy

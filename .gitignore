@@ -54,3 +54,7 @@ desktop.ini
 # Local tooling
 .claude/
 CLAUDE.md
+
+# Test output
+test-results/
+playwright-report/
