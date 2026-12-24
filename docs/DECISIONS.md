@@ -27,3 +27,13 @@ was rejected, and why. Newest entries are at the bottom of each section.
 - **Why:** there is no public server to connect to, and the system itself is
   not built yet. The page says clearly that it is a drawing and that the
   pauses are not measurements, so it does not claim a result.
+
+## Repository
+
+### 2026-12-24: Text files use LF line endings on every machine
+
+- **Chosen:** a `.gitattributes` file with `* text=auto eol=lf`.
+- **Rejected:** leaving line endings to each machine's git settings.
+- **Why:** the files are copied into Linux containers. On Windows, git can
+  check files out with CRLF line endings, and a config file or script with
+  CRLF can fail inside a container in ways that are hard to spot.
