@@ -1,0 +1,13 @@
+{
+  "name": "undrop-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser page for Undrop: join a room, talk, and watch live audio numbers.",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  }
+}

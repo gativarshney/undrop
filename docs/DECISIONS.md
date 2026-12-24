@@ -232,3 +232,52 @@ was rejected, and why. Newest entries are at the bottom of each section.
   Docker Compose waits for that before it starts the web server.
 - **Why:** it gives a correct start order without any sleep or retry in the
   compose file.
+
+## Browser client
+
+### 2026-12-24: Plain TypeScript and HTML, compiled with `tsc`, no bundler
+
+- **Chosen:** three TypeScript files compiled to JavaScript modules that the
+  browser loads directly.
+- **Rejected:** a framework, and a bundler such as Vite or esbuild.
+- **Why:** the page has one form and one panel. With no bundler, the files
+  the browser runs match the source files one to one.
+
+### 2026-12-24: The page and the signaling WebSocket share one address
+
+- **Chosen:** nginx serves the page on port 8080 and passes `/ws` on to the
+  signaling container.
+- **Rejected:** publishing a second port for signaling.
+- **Why:** the browser then needs one TCP address, `http://localhost:8080`.
+  A browser only allows the microphone on `https` or on `http://localhost`,
+  and this keeps everything on localhost. Signaling is still its own process
+  in its own container.
+
+### 2026-12-24: A test tone mode, `?source=tone`
+
+- **Chosen:** with `?source=tone` in the address, the page sends a steady
+  440 Hz tone made in the browser instead of the microphone.
+- **Why:** a call can then be checked on a machine with no microphone, and
+  two tabs can be told apart from silence without talking into them.
+
+### 2026-12-24: Mute keeps the packets flowing
+
+- **Chosen:** Mute sets `enabled = false` on the microphone track. The
+  browser keeps sending packets, but they carry silence.
+- **Rejected:** removing the track or changing the SDP.
+- **Why:** nothing has to be renegotiated, and the counters in the stats
+  panel keep rising, which shows that the connection is alive.
+
+### 2026-12-24: Messages are handled strictly in order
+
+- **Chosen:** the client handles one signaling message at a time and keeps
+  candidates that arrive before the offer has been applied.
+- **Why:** applying the offer takes several asynchronous steps. Without the
+  queue, a candidate could be handled in the middle of them and be lost.
+
+### 2026-12-24: No automatic reconnect in Phase 1
+
+- **Chosen:** if the connection fails, the page says so and returns to the
+  "not in a room" state.
+- **Why:** reconnecting is Phase 3. A hidden retry here would blur what the
+  later phases measure.
