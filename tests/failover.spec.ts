@@ -7,14 +7,17 @@ import {
   expectConnected,
   movesOf,
   openAndJoin,
+  pressCrash,
   systemState,
   uniqueRoom,
 } from "./helpers";
 
-// What happens to a call when the media server that carries it fails.
-// These tests make real media servers fail in three different ways.
+// What happens to a call without a standby when the media server that
+// carries it fails: the cold reconnect. These tests make real media servers
+// fail in three different ways. Calls with a standby are in standby.spec.ts.
 
 const MEDIA_SERVERS = ["media-1", "media-2", "media-3"];
+const cold = { standby: false };
 
 test.afterEach(async () => {
   // Whatever a test froze or stopped runs again, also when the test failed.
@@ -25,18 +28,18 @@ test.afterEach(async () => {
   await closeEveryoneAndSettle();
 });
 
-test("a call moves to another media server when its own one crashes", async ({ browser }) => {
+test("without a standby, a call reconnects to another media server when its own one crashes", async ({ browser }) => {
   const room = uniqueRoom("crash");
-  const alice = await openAndJoin(browser, room);
-  const bob = await openAndJoin(browser, room);
+  const alice = await openAndJoin(browser, room, cold);
+  const bob = await openAndJoin(browser, room, cold);
   await expectConnected(alice);
   await expectConnected(bob);
   await expect(alice.locator("#node")).toHaveText("media-1");
 
   // A second call on another media server. It must not notice anything.
   const other = uniqueRoom("bystander");
-  const carol = await openAndJoin(browser, other);
-  const dave = await openAndJoin(browser, other);
+  const carol = await openAndJoin(browser, other, cold);
+  const dave = await openAndJoin(browser, other, cold);
   await expectConnected(carol);
   await expectConnected(dave);
   await expect(carol.locator("#node")).toHaveText("media-2");
@@ -51,12 +54,7 @@ test("a call moves to another media server when its own one crashes", async ({ b
     expectAudioFlowing(dave, "dave on another server", 12),
   ]);
   await alice.waitForTimeout(2000);
-  // The coordinator refuses to crash a media server that has only just
-  // started, so the button is pressed until it agrees.
-  await expect(async () => {
-    await alice.click("#crash-server");
-    await expect(alice.locator("#crash-note")).toHaveText("Asked media-1 to end its process.", { timeout: 1000 });
-  }).toPass({ timeout: 20_000 });
+  await pressCrash(alice, "media-1");
 
   // The call is now on media-3: media-2 already has a call, media-3 has
   // none. Nobody pressed Join. Both are still in the room.
@@ -71,7 +69,7 @@ test("a call moves to another media server when its own one crashes", async ({ b
   for (const [name, page] of [["alice", alice], ["bob", bob]] as const) {
     const moves = await movesOf(page);
     expect(moves.length, `${name} was moved exactly once`).toBe(1);
-    expect(moves[0]).toMatchObject({ from: "media-1", to: "media-3" });
+    expect(moves[0]).toMatchObject({ from: "media-1", to: "media-3", how: "reconnect" });
     expect(moves[0].gapMs, `${name} measured the silence`).toBeGreaterThan(0);
     console.log(`${name}: silence of ${moves[0].gapMs} ms, of which ${moves[0].noticedMs} ms until told`);
   }
@@ -80,7 +78,7 @@ test("a call moves to another media server when its own one crashes", async ({ b
   await expect.poll(() => restartCount("media-1")).toBe(restartsBefore + 1);
   await expectAllServersUp();
   const state = await systemState(room);
-  expect(state?.room).toEqual({ name: room, node: "media-3", people: 2 });
+  expect(state?.room).toEqual({ name: room, node: "media-3", standby: null, people: 2 });
   expect(state?.nodes[0]).toEqual({ id: "media-1", up: true, rooms: 0 });
   await expect(alice.locator('#server-list [data-node="media-3"] dd')).toHaveText("Carrying your call");
 
@@ -90,10 +88,10 @@ test("a call moves to another media server when its own one crashes", async ({ b
   expect(await movesOf(dave)).toEqual([]);
 });
 
-test("a call moves when its media server freezes without closing anything", async ({ browser }) => {
+test("without a standby, a call reconnects when its media server freezes without closing anything", async ({ browser }) => {
   const room = uniqueRoom("freeze");
-  const alice = await openAndJoin(browser, room);
-  const bob = await openAndJoin(browser, room);
+  const alice = await openAndJoin(browser, room, cold);
+  const bob = await openAndJoin(browser, room, cold);
   await expectConnected(alice);
   await expectConnected(bob);
   await expect(alice.locator("#node")).toHaveText("media-1");
@@ -121,7 +119,7 @@ test("a call moves when its media server freezes without closing anything", asyn
   await expectAllServersUp();
   await Promise.all([expectAudioFlowing(alice, "alice after the thaw", 5), expectAudioFlowing(bob, "bob after the thaw", 5)]);
   expect((await movesOf(alice)).length).toBe(1);
-  expect((await systemState(room))?.room).toEqual({ name: room, node: "media-2", people: 2 });
+  expect((await systemState(room))?.room).toEqual({ name: room, node: "media-2", standby: null, people: 2 });
   expect(await restartCount("media-1"), "the frozen media server must not crash when it wakes up").toBe(restartsBefore);
 });
 
@@ -131,8 +129,8 @@ test("when no other media server is running, the call ends and says why", async 
   await expect.poll(async () => (await systemState())?.nodes.filter((node) => node.up).length).toBe(1);
 
   const room = uniqueRoom("alone");
-  const alice = await openAndJoin(browser, room);
-  const bob = await openAndJoin(browser, room);
+  const alice = await openAndJoin(browser, room, cold);
+  const bob = await openAndJoin(browser, room, cold);
   await expectConnected(alice);
   await expectConnected(bob);
   await expect(alice.locator("#node")).toHaveText("media-1");

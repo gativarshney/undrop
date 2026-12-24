@@ -21,19 +21,20 @@ test.afterEach(async () => {
 
 test("three rooms are carried by three different media servers", async ({ browser }) => {
   // The system is idle, so the rooms are placed in order: the first on
-  // media-1, the second on media-2, the third on media-3.
+  // media-1, the second on media-2, the third on media-3. They are opened
+  // without a standby, so that each room uses exactly one media server.
   const pairs = [];
   for (const node of ["media-1", "media-2", "media-3"]) {
     const room = uniqueRoom("place");
-    const first = await openAndJoin(browser, room);
+    const first = await openAndJoin(browser, room, { standby: false });
     await expectConnected(first);
-    const second = await openAndJoin(browser, room);
+    const second = await openAndJoin(browser, room, { standby: false });
     await expectConnected(second);
 
     // Both people in a room are on the same media server.
     await expect(first.locator("#node")).toHaveText(node);
     await expect(second.locator("#node")).toHaveText(node);
-    expect((await systemState(room))?.room).toEqual({ name: room, node, people: 2 });
+    expect((await systemState(room))?.room).toEqual({ name: room, node, standby: null, people: 2 });
     // The picture of the servers on the page says the same.
     await expect(first.locator(`#server-list [data-node="${node}"] dd`)).toHaveText("Carrying your call");
     pairs.push({ node, first, second });
@@ -85,7 +86,8 @@ test("the coordinator restarts during a call and the call goes on", async ({ bro
   // The new coordinator process knows the call, which it can only have
   // read from Redis.
   await expect.poll(joinsPossible, { timeout: 20_000 }).toBe(true);
-  expect((await systemState(room))?.room).toEqual({ name: room, node: "media-1", people: 2 });
+  // The new coordinator knows the call, its media server and its standby.
+  expect((await systemState(room))?.room).toEqual({ name: room, node: "media-1", standby: "media-2", people: 2 });
 
   // So the room is still full,
   const carol = await openAndJoin(browser, room);

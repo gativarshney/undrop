@@ -1001,3 +1001,53 @@ was rejected, and why. Newest entries are at the bottom of each section.
   it without knowing it exists. The switch is there so that anyone can see
   the difference for themselves: untick it in both tabs, crash the server,
   and compare the silence.
+
+### 2026-12-24: Cold and warm are measured by the same code in the same run
+
+- **Chosen:** one measurement run does 30 crashes and 30 freezes without a
+  standby, then 30 of each with one. Same build, same machine, same hour.
+  The silence is defined the same way for both: from the last audio packet
+  over the failed media server until audio from another one is there to
+  be played. For a new connection that is its first packet. For a standby
+  it is the moment the browser switches to it, because its audio never
+  stopped.
+- **Rejected:** comparing the new warm numbers with the cold numbers
+  published for the phase before. Measuring warm with a different, more
+  flattering definition, such as "packets lost".
+- **Why:** the handoff asks for one number, before and after, measured
+  fairly. Numbers from different days and builds are not a fair pair. A
+  silence shorter than 20 ms needs a note, and gets one in `RESULTS.md`:
+  packets come 20 ms apart anyway, so such a value means that not one
+  packet was missing.
+
+### 2026-12-24: The browser's statistics can be 50 ms old, and the code allows for it
+
+- **Chosen:** every reading of a connection's counters carries the time the
+  browser made it. Whether a connection is silent is judged at that time,
+  not at the time of asking. When a move starts, the page asks again until
+  it gets a reading made after that moment, and only then takes the time
+  of the last packet from it. A call with one connection does not read its
+  counters at all while nothing is happening.
+- **Rejected:** treating every reading as fresh.
+- **Why:** Chromium keeps a statistics report for up to 50 ms and returns
+  the same one to every call in that time. With the counters now read 50
+  times a second, an old report is the normal case. Its "last packet" can
+  be two packets behind the truth, which would have made the silence of a
+  warm switch look up to 50 ms longer than it was, on a number that is
+  itself only a few tens of milliseconds. The wait for a fresh reading
+  happens after the audio has been switched, so it never delays the
+  switch. A cold call reads nothing beforehand, so its first reading is
+  fresh and its offer is not kept waiting.
+
+### 2026-12-24: What a standby costs is measured as traffic, not as processor time
+
+- **Chosen:** the measurement lets a call run for a minute with and without
+  a standby and reads, from the browser's own counters, how much one
+  browser sent and received over all its connections. In the same minute
+  it counts false alarms.
+- **Rejected:** reporting processor use of the media servers.
+- **Why:** traffic is the cost that is certain and exact: every packet
+  goes twice. Processor use of one call is a fraction of a percent on this
+  machine and drowns in the noise of Docker Desktop. A number that mostly
+  measures noise would look like a result and not be one. It is listed as
+  not measured.

@@ -33,17 +33,22 @@ export function uniqueRoom(label: string): string {
 // Everyone opened by the current test, so they can all be closed after it.
 const people: BrowserContext[] = [];
 
+// The page asks for a standby unless it is opened with `standby: false`.
+export interface PageOptions {
+  standby?: boolean;
+}
+
 // Opens the page as a separate person (its own browser context).
-export async function openPage(browser: Browser): Promise<Page> {
+export async function openPage(browser: Browser, options: PageOptions = {}): Promise<Page> {
   const context = await browser.newContext();
   people.push(context);
   const page = await context.newPage();
-  await page.goto("/");
+  await page.goto(options.standby === false ? "/?standby=off" : "/");
   return page;
 }
 
-export async function openAndJoin(browser: Browser, room: string): Promise<Page> {
-  const page = await openPage(browser);
+export async function openAndJoin(browser: Browser, room: string, options: PageOptions = {}): Promise<Page> {
+  const page = await openPage(browser, options);
   await page.fill("#room", room);
   await page.click("#join");
   return page;
@@ -89,12 +94,28 @@ export async function expectAudioFlowing(page: Page, name: string, seconds = 10)
 export interface Move {
   from: string;
   to: string;
+  how: "standby" | "reconnect";
   gapMs: number | null;
   noticedMs: number | null;
 }
 
 export async function movesOf(page: Page): Promise<Move[]> {
   return page.evaluate(() => [...(window as any).undrop.moves()]);
+}
+
+// How often this browser switched to the standby and back again, because
+// the primary was only silent for a moment.
+export async function falseAlarmsOf(page: Page): Promise<number> {
+  return page.evaluate(() => (window as any).undrop.falseAlarms());
+}
+
+// Presses the page's crash button until the coordinator agrees. It refuses
+// while that media server has only just started.
+export async function pressCrash(page: Page, node: string): Promise<void> {
+  await expect(async () => {
+    await page.click("#crash-server");
+    await expect(page.locator("#crash-note")).toHaveText(`Asked ${node} to end its process.`, { timeout: 1000 });
+  }).toPass({ timeout: 20_000 });
 }
 
 // Makes the media server that carries `room` end its own process. The
@@ -124,7 +145,7 @@ export async function expectAllServersUp(): Promise<void> {
 
 export interface SystemState {
   nodes: { id: string; up: boolean; rooms: number }[];
-  room: { name: string; node: string; people: number } | null;
+  room: { name: string; node: string; standby: string | null; people: number } | null;
 }
 
 // Asks the coordinator, the same way the page does. Null if it cannot answer.
