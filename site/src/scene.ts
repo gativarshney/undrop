@@ -267,11 +267,11 @@ export class Scene {
   private placeGap(): void {
     if (this.gapOn === null) return;
     // On the line itself. On a phone that line is too short to carry a
-    // label, so it stands under the person who heard the silence.
+    // label, so it stands right under the media servers.
     const you = this.flow.box("you");
     const place =
       this.flow.narrow && you
-        ? { x: you.x + you.width / 2, y: you.y + you.height + 64 }
+        ? { x: this.root.clientWidth / 2, y: you.y + you.height + 38 }
         : this.flow.incomingMiddle(this.gapOn);
     if (!place) return;
     // Never over the edge of the picture.

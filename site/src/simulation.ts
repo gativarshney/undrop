@@ -265,7 +265,7 @@ export function startSimulation(scene: Scene): void {
 // took turns. It only gives the simulated audio a shape. The live page
 // draws the real loudness.
 function speech(at: number, who: 0 | 1): number {
-  const talking = Math.floor(at / 2600) % 2 === who;
-  const syllable = Math.abs(Math.sin(at / 70 + who * 2)) * Math.abs(Math.sin(at / 410 + who));
-  return talking ? 0.25 + 0.75 * syllable : 0.05 + 0.1 * syllable;
+  const talking = Math.floor(at / 1500) % 2 === who;
+  const syllable = Math.abs(Math.sin(at / 42 + who * 2)) * (0.35 + 0.65 * Math.abs(Math.sin(at / 290 + who)));
+  return talking ? 0.1 + 0.9 * syllable : 0.1 * syllable;
 }

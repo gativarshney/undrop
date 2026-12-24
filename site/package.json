@@ -8,9 +8,7 @@
     "build": "node build.mjs && tsc -p tsconfig.json"
   },
   "devDependencies": {
-    "@fontsource-variable/geist": "5.3.1",
-    "@fontsource-variable/geist-mono": "5.3.1",
-    "@fontsource/instrument-serif": "5.3.1",
+    "@fontsource-variable/archivo": "5.3.1",
     "typescript": "7.1.2"
   }
 }

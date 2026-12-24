@@ -1,6 +1,6 @@
-// How loud a stream of audio was, for the last few seconds. The picture
-// draws one bar for every 20 milliseconds of audio, which is the length of
-// one audio packet, and this is where it finds the height of each bar.
+// How loud a stream of audio was, for the last few seconds. It is
+// kept once for every 20 milliseconds, which is the length of one audio
+// packet, and this is where the picture finds how thick to draw a cord.
 
 export const PACKET_MS = 20;
 // About 20 seconds, which is far longer than anything stays on screen.

@@ -158,7 +158,7 @@ export function startLive(backend: string, scene: Scene): void {
     document.body.dataset.reach = system === null && !state.coordinator ? "none" : "ok";
   }
 
-  // ---- How loud the two people are, for the bars on the lines ---------------
+  // ---- How loud the two people are, for the shape of the cords --------------
 
   const mine = new Loudness();
   const theirs = new Loudness();

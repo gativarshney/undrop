@@ -1285,6 +1285,9 @@ was rejected, and why. Newest entries are at the bottom of each section.
 
 ### 2026-12-24: Fonts come from npm and are served by the page itself
 
+The three fonts were replaced by one, see "The page looks like a telephone
+exchange". The rest still holds.
+
 - **Chosen:** Instrument Serif, Geist and Geist Mono as three npm
   packages. The build copies four font files, 96 kB together, next to the
   page. They are the page's only new dependencies, and none of it is code
@@ -1296,8 +1299,36 @@ was rejected, and why. Newest entries are at the bottom of each section.
 
 ### 2026-12-24: Dark only
 
+Replaced by "The page looks like a telephone exchange".
+
 - **Chosen:** one dark design, no light version.
 - **Rejected:** a switch between the two.
 - **Why:** the picture uses brightness to say what is alive. A light
   version would need a second set of choices for every state, and it was
   not worth the extra code now.
+
+### 2026-12-24: The page looks like a telephone exchange
+
+- **Chosen:** telephone yellow, black and white, in one wide typeface,
+  Archivo. The two people are tall panels, and each audio server is a row
+  between them with a thick cord on both sides. A black cord carries the
+  audio that is heard, a white one the same audio on the standby. When a
+  server is gone, its cords fall out of it. Red is only for a server that
+  is gone and for the button that makes it so.
+- **Rejected:** the first version of this picture, a dark page with thin
+  lines, one amber colour, a serif headline and small code labels.
+- **Why:** the dark version looked like many other pages and could not be
+  remembered. Audio is what the project is about, so it is now the
+  heaviest thing on the page. One font file of 90 kB replaces four.
+
+### 2026-12-24: A cord has the shape of the audio in it
+
+- **Chosen:** the thickness of a cord at each point is how loud the audio
+  was that passes there. The upper edge is the audio going to the right,
+  the lower edge the audio going to the left. An edge moves only while the
+  browser's own counters show packets in that direction. This replaces the
+  bars in "What the picture may draw". The other rules there still hold.
+- **Rejected:** a cord that waves by itself.
+- **Why:** a cord that moves without a reason would be decoration. It
+  still does not show single packets, because the browser does not report
+  them.

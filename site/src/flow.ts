@@ -1,5 +1,5 @@
-// The moving layer of the picture: the lines between the parts, the audio
-// on them, and the short pulses for heartbeats and messages. The parts
+// The moving layer of the picture: the cords between the parts, the audio
+// in them, and the short pulses for heartbeats and messages. The parts
 // themselves are ordinary page elements. This file only reads where they
 // are, so the layout can change in CSS without touching it.
 //
@@ -7,8 +7,9 @@
 
 import { PACKET_MS } from "./loudness.js";
 
-// How the audio lines to one media server look.
-//   "possible"  the call could go this way, but does not
+// How the two cords of one media server look.
+//   "none"      it is gone: the cords have dropped out of it
+//   "possible"  the call could go this way, but nothing is plugged in
 //   "standby"   audio flows here too, ready to be used
 //   "played"    this is the audio that is heard
 export type AudioLook = "none" | "possible" | "standby" | "played";
@@ -38,9 +39,12 @@ interface Pulse {
   kind: "heartbeat" | "message";
 }
 
-// How far audio moves on screen in one millisecond. One audio packet is
-// 20 ms long, so the bars of the audio are 9 pixels apart.
-const PIXELS_PER_MS = 0.45;
+// How far audio moves on screen in one millisecond.
+const PIXELS_PER_MS = 0.2;
+// The outline of a cord is a chain of points this many pixels apart.
+const STEP = 2;
+// How long a cord takes to fall when its media server is gone.
+const FALL_MS = 420;
 // How long a pulse takes to cross the picture, whatever the distance.
 const SWEEP_MS = 170;
 // How long the trail of a message stays after it arrived.
@@ -70,7 +74,11 @@ export class Flow {
   private colours: Record<string, string> = {};
   // How far inside a media server's left edge the heartbeat line runs.
   private rail = 15;
-  private barLength = 14;
+  // Half the thickness of a cord: when it is quiet, and what loud audio adds.
+  private thin = 5;
+  private swell = 32;
+  // media server -> when its cords fell out
+  private readonly fellAt = new Map<string, number>();
   private readonly calm = matchMedia("(prefers-reduced-motion: reduce)");
   private scheduled = false;
   // Whether any of the picture is on screen. Nothing is drawn while it is not.
@@ -106,6 +114,10 @@ export class Flow {
   }
 
   setAudio(server: string, path: AudioPath): void {
+    const before = this.audio.get(server)?.look;
+    if (path.look !== "none") this.fellAt.delete(server);
+    // Only a cord that was plugged in can fall out.
+    else if (before === "played" || before === "standby") this.fellAt.set(server, performance.now());
     this.audio.set(server, path);
     this.redraw();
   }
@@ -167,11 +179,12 @@ export class Flow {
       this.boxes.set(part.dataset.part!, new DOMRect(box.x - frame.x, box.y - frame.y, box.width, box.height));
     }
     const style = getComputedStyle(this.root);
-    for (const name of ["line", "voice", "beat", "message", "part"]) {
+    for (const name of ["ink", "ground", "plate"]) {
       this.colours[name] = style.getPropertyValue(`--${name}`).trim();
     }
     this.rail = parseFloat(style.getPropertyValue("--rail")) || 15;
-    this.barLength = this.narrow ? 9 : 14;
+    this.thin = this.narrow ? 4 : 5;
+    this.swell = this.narrow ? 24 : 32;
     this.redraw();
     this.onMeasured();
   }
@@ -184,7 +197,8 @@ export class Flow {
       this.draw();
       // Keep going for as long as something is moving.
       const flowing = [...this.audio.values()].some((path) => path.look !== "possible" && (path.out || path.in));
-      if (!this.calm.matches && (flowing || this.pulses.length > 0)) this.redraw();
+      const falling = [...this.fellAt.values()].some((at) => performance.now() - at < FALL_MS);
+      if (!this.calm.matches && (flowing || falling || this.pulses.length > 0)) this.redraw();
     });
   }
 
@@ -192,103 +206,127 @@ export class Flow {
     const pen = this.under;
     pen.clearRect(0, 0, this.width, this.height);
     pen.lineCap = "round";
+    pen.lineJoin = "round";
 
-    // The quiet lines: who talks to whom about the call.
-    pen.strokeStyle = this.colours.line!;
-    pen.lineWidth = 1;
-    pen.setLineDash([2, 5]);
+    // The thin lines: who talks to whom about the call. The one the
+    // heartbeats take passes behind the media servers.
+    pen.strokeStyle = this.colours.ink!;
+    pen.lineWidth = 2;
     trace(pen, this.route("you", "coordinator"));
     trace(pen, this.route("other", "coordinator"));
     trace(pen, this.route("coordinator", "redis"));
-    pen.setLineDash([]);
+    trace(pen, this.route(this.servers.at(-1) ?? "", "coordinator"));
 
-    const now = this.clock();
-    for (const server of this.servers) this.drawAudio(server, now);
-
-    // Above the parts: the line the heartbeats take, with a small mark
-    // where each media server is joined to it, and everything that travels.
     const top = this.over;
     top.clearRect(0, 0, this.width, this.height);
     top.lineCap = "round";
-    top.strokeStyle = this.colours.line!;
-    top.lineWidth = 1;
-    top.setLineDash([2, 5]);
-    trace(top, this.route(this.servers.at(-1) ?? "", "coordinator"));
-    top.setLineDash([]);
-    for (const server of this.servers) {
-      const start = this.route(server, "coordinator")?.[0];
-      if (!start) continue;
-      top.fillStyle = this.colours.part!;
-      top.beginPath();
-      top.arc(start.x, start.y, 3, 0, Math.PI * 2);
-      top.fill();
-      top.stroke();
-    }
+
+    const now = this.clock();
+    for (const server of this.servers) this.drawAudio(server, now);
 
     const real = performance.now();
     this.pulses = this.pulses.filter((pulse) => this.drawPulse(pulse, real));
   }
 
-  // The two audio lines of one media server, and the audio on them.
+  // The two cords of one media server, the audio in them, and the sockets
+  // they go into.
   private drawAudio(server: string, now: number): void {
     const path = this.audio.get(server);
-    const toServer = this.audioLine("you", server);
-    const toOther = this.audioLine(server, "other");
-    if (!path || path.look === "none" || !toServer || !toOther) return;
+    const left = this.audioLine("you", server);
+    const right = this.audioLine(server, "other");
+    if (!path || !left || !right) return;
 
-    const pen = this.under;
-    const played = path.look === "played";
-    pen.strokeStyle = path.look === "possible" ? this.colours.line! : this.colours.voice!;
-    pen.lineWidth = played ? 1.5 : 1;
-    pen.setLineDash(path.look === "possible" ? [1, 7] : played ? [] : [5, 5]);
-    pen.globalAlpha = path.look === "possible" ? 1 : played ? 0.55 : 0.4;
-    trace(pen, toServer);
-    trace(pen, toOther);
-    pen.setLineDash([]);
-    pen.globalAlpha = played ? 1 : 0.45;
-
-    if (path.look !== "possible") {
-      // Your audio: out to the media server, then on to the other person.
-      if (path.out) this.bars(toServer[0], toServer[1], 0, this.mine, now);
-      if (path.onward) this.bars(toOther[0], toOther[1], length(toServer), this.mine, now);
-      // Their audio: in to the media server, then on to you.
-      if (path.in) {
-        this.bars(toOther[1], toOther[0], 0, this.theirs, now);
-        this.bars(toServer[1], toServer[0], length(toOther), this.theirs, now);
-      }
+    const plugged = path.look === "played" || path.look === "standby";
+    if (plugged) {
+      const played = path.look === "played";
+      const first = length(left);
+      const second = length(right);
+      // Your audio travels to the right and shapes the upper edge. Theirs
+      // travels to the left and shapes the lower one.
+      this.cord(left, played, now, path.out ? 0 : null, path.in ? second : null);
+      this.cord(right, played, now, path.onward ? first : null, path.in ? 0 : null);
+    } else if (this.fellAt.has(server)) {
+      this.fallen(left[0], left[1], this.fellAt.get(server)!);
+      this.fallen(right[1], right[0], this.fellAt.get(server)!);
     }
-    pen.globalAlpha = 1;
+    for (const [index, end] of [left[0], left[1], right[0], right[1]].entries()) {
+      // A cord that fell out still hangs from the person.
+      const person = index === 0 || index === 3;
+      this.socket(end, plugged || (person && this.fellAt.has(server)));
+    }
   }
 
-  // Audio travelling from `from` to `to`: one bar for every 20 ms, the length
-  // of one packet, as tall as the audio was loud then. The bars follow the
-  // clock, they are not counted packets. `before` is how far the audio had already
-  // travelled when it reached `from`.
-  private bars(from: Point, to: Point, before: number, level: (at: number) => number, now: number): void {
-    const long = Math.hypot(to.x - from.x, to.y - from.y) || 1;
-    const along = { x: (to.x - from.x) / long, y: (to.y - from.y) / long };
-    // To the left of the direction of travel. The two directions keep to
-    // their own side of the line, like traffic on a road.
-    const side = { x: along.y, y: -along.x };
-    // Without motion the bars stand still, as if time had stopped.
+  // One cord. Its thickness at each point is how loud the audio was that is
+  // passing there. `mine` and `theirs` say how far that audio had already
+  // travelled when it entered this cord. Null: none is moving that way.
+  private cord(line: [Point, Point], solid: boolean, now: number, mine: number | null, theirs: number | null): void {
+    const [from, to] = line;
+    const long = length(line);
+    // Without motion the shape stands still, as if time had stopped.
     const time = this.calm.matches ? 0 : now;
-    const newest = Math.floor(time / PACKET_MS) * PACKET_MS;
+    const upper = (at: number): number =>
+      this.thin + (mine === null ? 0 : this.swell * smooth(this.mine, time - (mine + at) / PIXELS_PER_MS)) * taper(at, long);
+    const lower = (at: number): number =>
+      this.thin + (theirs === null ? 0 : this.swell * smooth(this.theirs, time - (theirs + long - at) / PIXELS_PER_MS)) * taper(at, long);
 
     const pen = this.under;
-    pen.strokeStyle = this.colours.voice!;
-    pen.lineWidth = 1.5;
     pen.beginPath();
-    for (let sentAt = newest; ; sentAt -= PACKET_MS) {
-      const travelled = (time - sentAt) * PIXELS_PER_MS - before;
-      if (travelled > long) break;
-      if (travelled < 0) continue;
-      const x = from.x + along.x * travelled;
-      const y = from.y + along.y * travelled;
-      const tall = 2 + level(sentAt) * this.barLength;
-      pen.moveTo(x + side.x * 3, y + side.y * 3);
-      pen.lineTo(x + side.x * (3 + tall), y + side.y * (3 + tall));
-    }
+    pen.moveTo(from.x, from.y - this.thin);
+    for (let at = STEP; at < long; at += STEP) pen.lineTo(from.x + at, from.y - upper(at));
+    pen.lineTo(to.x, to.y - this.thin);
+    pen.lineTo(to.x, to.y + this.thin);
+    for (let at = long - STEP; at > 0; at -= STEP) pen.lineTo(from.x + at, from.y + lower(at));
+    pen.lineTo(from.x, from.y + this.thin);
+    pen.closePath();
+    // The audio that is heard fills its cord. The standby's is hollow.
+    pen.fillStyle = solid ? this.colours.ink! : this.colours.plate!;
+    pen.fill();
+    pen.strokeStyle = this.colours.ink!;
+    pen.lineWidth = 2;
     pen.stroke();
+  }
+
+  // A cord whose media server is gone: it hangs from the person, and the
+  // plug at its end is out of the socket.
+  private fallen(from: Point, socket: Point, at: number): void {
+    const done = this.calm.matches ? 1 : Math.min(1, (performance.now() - at) / FALL_MS);
+    const away = Math.sign(socket.x - from.x);
+    const reach = Math.min(64, Math.abs(socket.x - from.x) * 0.45);
+    // It lets go slowly and then falls faster, as things do.
+    const share = done * done;
+    const end = {
+      x: socket.x + (from.x + away * reach - socket.x) * share,
+      y: socket.y + 34 * share,
+    };
+    const pen = this.under;
+    pen.strokeStyle = this.colours.ink!;
+    pen.lineWidth = this.thin * 2;
+    pen.beginPath();
+    pen.moveTo(from.x, from.y);
+    pen.quadraticCurveTo(from.x + (end.x - from.x) * 0.85, from.y, end.x, end.y);
+    pen.stroke();
+    // The bare metal tip.
+    pen.lineWidth = 3;
+    pen.beginPath();
+    pen.moveTo(end.x, end.y);
+    pen.lineTo(end.x + away * 4, end.y + 15);
+    pen.stroke();
+  }
+
+  private socket(at: Point, plugged: boolean): void {
+    const pen = this.over;
+    pen.fillStyle = plugged ? this.colours.ink! : this.colours.plate!;
+    pen.strokeStyle = this.colours.ink!;
+    pen.lineWidth = 2;
+    pen.beginPath();
+    pen.arc(at.x, at.y, this.thin + 4, 0, Math.PI * 2);
+    pen.fill();
+    pen.stroke();
+    if (!plugged) return;
+    pen.fillStyle = this.colours.ground!;
+    pen.beginPath();
+    pen.arc(at.x, at.y, 3, 0, Math.PI * 2);
+    pen.fill();
   }
 
   // Returns false once the pulse is over.
@@ -303,44 +341,45 @@ export class Flow {
     if (arrivedFor > (message ? LINGER_MS : 0)) return false;
 
     // A message leaves a trail along its whole way, which fades once it
-    // has arrived. A heartbeat is a short streak.
-    const tail = message ? long : 30;
+    // has arrived. A heartbeat is only a dot.
     const strength = message && arrivedFor > 0 ? 1 - arrivedFor / LINGER_MS : 1;
     const pen = this.over;
-    pen.strokeStyle = pen.fillStyle = message ? this.colours.message! : this.colours.beat!;
-    pen.lineWidth = message ? 1.5 : 2;
-
-    const step = 5;
-    for (let at = Math.max(0, head - tail); at < head; at += step) {
-      const from = pointAt(route, at);
-      const to = pointAt(route, Math.min(head, at + step));
-      if (!from || !to) break;
-      // Brightest at the head.
-      pen.globalAlpha = strength * (0.1 + 0.75 * (1 - (head - at) / tail));
-      pen.beginPath();
-      pen.moveTo(from.x, from.y);
-      pen.lineTo(to.x, to.y);
-      pen.stroke();
+    pen.globalAlpha = strength;
+    if (message) {
+      pen.strokeStyle = this.colours.ink!;
+      pen.lineWidth = 6;
+      const passed = route.filter((_, index) => lengthOf(route.slice(0, index + 1)) < head);
+      const tip = pointAt(route, head);
+      trace(pen, tip ? [...passed, tip] : passed);
     }
     const tip = pointAt(route, head);
     if (tip) {
-      pen.globalAlpha = strength;
+      // White with a black rim, so that it is seen on every ground.
+      pen.fillStyle = this.colours.plate!;
+      pen.strokeStyle = this.colours.ink!;
+      pen.lineWidth = 2.5;
       pen.beginPath();
-      pen.arc(tip.x, tip.y, message ? 3 : 2.5, 0, Math.PI * 2);
+      pen.arc(tip.x, tip.y, message ? 7 : 5.5, 0, Math.PI * 2);
       pen.fill();
+      pen.stroke();
     }
     pen.globalAlpha = 1;
     return true;
   }
 
-  // The straight audio line between a person and a media server.
+  // The straight way between a person and a media server, from left to
+  // right. A person is as tall as all the servers together, so every line
+  // runs level.
   private audioLine(from: string, to: string): [Point, Point] | null {
     const a = this.boxes.get(from);
     const b = this.boxes.get(to);
     if (!a || !b) return null;
-    const start = { x: a.x + a.width / 2, y: a.y + a.height / 2 };
-    const end = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
-    return [edge(a, start, end), edge(b, end, start)];
+    const server = from === "you" ? b : a;
+    const y = server.y + server.height / 2;
+    return [
+      { x: a.x + a.width, y },
+      { x: b.x, y },
+    ];
   }
 
   // The way from one part to another for everything that is not audio.
@@ -367,9 +406,11 @@ export class Flow {
     }
     if (from === "coordinator" && (to === "you" || to === "other")) return this.route(to, from)!.reverse();
     if (from === "coordinator" && to === "redis") {
-      const start = { x: middle(a), y: a.y + a.height / 2 };
-      const end = { x: middle(b), y: b.y + b.height / 2 };
-      return [edge(a, start, end), edge(b, end, start)];
+      const height = a.y + a.height / 2;
+      return [
+        { x: a.x + a.width, y: height },
+        { x: b.x, y: height },
+      ];
     }
     if (to === "coordinator") {
       return [
@@ -416,14 +457,14 @@ function pointAt(route: Point[], travelled: number): Point | null {
   return null;
 }
 
-// Where the straight line from `inside` towards `target` leaves the box,
-// a few pixels out so that lines do not touch the parts.
-function edge(box: DOMRect, inside: Point, target: Point): Point {
-  const dx = target.x - inside.x;
-  const dy = target.y - inside.y;
-  const gap = 6;
-  const toSide = dx === 0 ? Infinity : (box.width / 2 + gap) / Math.abs(dx);
-  const toTop = dy === 0 ? Infinity : (box.height / 2 + gap) / Math.abs(dy);
-  const share = Math.min(toSide, toTop, 1);
-  return { x: inside.x + dx * share, y: inside.y + dy * share };
+// A cord is thin at both ends, where it goes into a socket.
+function taper(at: number, long: number): number {
+  return Math.min(1, Math.min(at, long - at) / 18);
+}
+
+// Loudness is known once for every packet. Between two of them the cord
+// goes evenly from one to the other, so that it has no steps.
+function smooth(level: (at: number) => number, at: number): number {
+  const share = (((at % PACKET_MS) + PACKET_MS) % PACKET_MS) / PACKET_MS;
+  return level(at) * (1 - share) + level(at + PACKET_MS) * share;
 }
