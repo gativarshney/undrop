@@ -171,3 +171,64 @@ was rejected, and why. Newest entries are at the bottom of each section.
   arrive on another. A big lock would make every packet wait for every other
   packet, and holding a lock while calling into the library invites
   deadlocks.
+
+## Signaling server
+
+### 2026-12-24: Node 24, TypeScript, and the `ws` package as the only dependency
+
+- **Chosen:** a single Node process with `ws` for WebSockets. Versions are
+  pinned exactly in `package.json` and in `package-lock.json`.
+- **Rejected:** socket.io (its own protocol on top of WebSocket, not needed
+  here) and a web framework such as Express (there is one HTTP route).
+- **Why:** the server relays about ten kinds of small messages. Fewer parts
+  means every line can be read and explained.
+
+### 2026-12-24: The two-person limit is enforced in signaling
+
+- **Chosen:** signaling counts the people in a room and answers a third join
+  with the error `room-full` and a sentence a person can read.
+- **Rejected:** letting the media server be the only one to refuse.
+- **Why:** signaling is the one that talks to the browser, so it can give a
+  clear message at once. The media server also refuses a third peer, as a
+  second check.
+
+### 2026-12-24: A new peer ID for every join
+
+- **Chosen:** signaling makes a random UUID each time a browser joins, even
+  if the same tab left a moment ago.
+- **Rejected:** one ID per browser connection.
+- **Why:** messages about an earlier join can still be on their way. With a
+  fresh ID they match nobody and are dropped, so they can never be applied to
+  the new connection by mistake.
+
+### 2026-12-24: One function chooses the media server
+
+- **Chosen:** `pickMediaServer(room)` in `signaling/src/server.ts`.
+- **Why:** Phase 2 adds more media servers and a coordinator. This is the one
+  place that has to change then.
+
+### 2026-12-24: Dead browser connections are found with a ping every 20 seconds
+
+- **Chosen:** signaling pings each browser socket every 20 seconds and closes
+  one that did not answer the previous ping. Any close, for any reason, runs
+  the same `leave` code.
+- **Rejected:** relying on the browser to say goodbye.
+- **Why:** a closed tab or a reload closes the socket, but a laptop that
+  loses its network says nothing. The ping finds those within 40 seconds.
+  The pings also keep the socket from looking idle to the web server in
+  front of it.
+
+### 2026-12-24: If the media server goes away, its calls end
+
+- **Chosen:** when the control link drops, signaling sends every browser the
+  error `media-lost` and forgets the rooms.
+- **Rejected:** trying to rebuild the calls.
+- **Why:** rebuilding calls after a crash is the whole subject of Phases 3
+  and 4. Phase 1 only makes sure nothing is left half alive.
+
+### 2026-12-24: Signaling is "healthy" only when it can reach the media server
+
+- **Chosen:** `GET /healthz` answers 200 only while the control link is up.
+  Docker Compose waits for that before it starts the web server.
+- **Why:** it gives a correct start order without any sleep or retry in the
+  compose file.
