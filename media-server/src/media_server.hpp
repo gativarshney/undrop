@@ -42,6 +42,7 @@ private:
 	void candidate(const std::string &roomId, const std::string &peerId,
 	               const std::string &candidate, const std::string &mid);
 	void leave(const std::string &roomId, const std::string &peerId);
+	void crash();
 
 	std::shared_ptr<Peer> createPeer(const std::shared_ptr<Room> &room, const std::string &peerId);
 	std::shared_ptr<Peer> findPeer(const std::string &roomId, const std::string &peerId);

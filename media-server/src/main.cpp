@@ -39,14 +39,23 @@ int main() {
 		for (const std::string &ip : config.advertisedIps)
 			ips += (ips.empty() ? "" : ",") + ip;
 		logInfo("media server started: control tcp/" + std::to_string(config.controlPort) +
-		        ", media udp/" + std::to_string(config.mediaPort) + ", advertised ips [" + ips + "]");
+		        ", media udp/" + std::to_string(config.mediaPort) + ", advertised ips [" + ips +
+		        "], heartbeat every " + std::to_string(config.heartbeatMs) + " ms");
 
-		// The main thread wakes once a second until a stop signal arrives.
-		// Its one job in between: if no coordinator has been connected for
-		// the grace time, drop the calls. Without a coordinator nobody will
-		// ever say that a call has ended, and it would run for ever.
-		const timespec oneSecond{1, 0};
-		while (sigtimedwait(&stopSignals, nullptr, &oneSecond) < 0) {
+		// The main thread wakes at every heartbeat until a stop signal
+		// arrives. Each time it does two things.
+		//
+		// It tells the coordinator "I am alive". A coordinator that hears
+		// nothing for a while knows this server is frozen or cut off, even
+		// though its connection still looks open.
+		//
+		// And if no coordinator has been connected for the grace time, it
+		// drops the calls. Without a coordinator nobody will ever say that a
+		// call has ended, and it would run for ever.
+		const timespec beat{config.heartbeatMs / 1000, (config.heartbeatMs % 1000) * 1000000L};
+		const nlohmann::json heartbeat = {{"type", "heartbeat"}};
+		while (sigtimedwait(&stopSignals, nullptr, &beat) < 0) {
+			link.send(heartbeat);
 			if (link.unattendedFor().count() >= config.controlGraceSeconds && server.clear() > 0)
 				logInfo("no coordinator for " + std::to_string(config.controlGraceSeconds) +
 				        " seconds, calls dropped");

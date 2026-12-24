@@ -2,6 +2,7 @@
 
 #include "log.hpp"
 
+#include <cstdlib>
 #include <exception>
 #include <random>
 #include <utility>
@@ -71,6 +72,12 @@ void MediaServer::handle(const json &message) {
 	std::string peerId;
 	try {
 		const std::string type = message.at("type").get<std::string>();
+
+		if (type == "crash") {
+			crash();
+			return;
+		}
+
 		roomId = message.at("room").get<std::string>();
 		peerId = message.at("peer").get<std::string>();
 
@@ -249,6 +256,18 @@ void MediaServer::leave(const std::string &roomId, const std::string &peerId) {
 	// connection are destroyed when `peer` goes out of scope here, never
 	// inside one of the connection's own callbacks.
 	peer->connection->close();
+}
+
+// Ends the process the way a crash does: at once, with no goodbye to anyone
+// and no cleanup. The operating system closes the sockets. Used to show what
+// happens to calls when a media server dies.
+void MediaServer::crash() {
+	if (!mConfig.allowCrash) {
+		logError("ignored a crash request: ALLOW_CRASH is not set");
+		return;
+	}
+	logError("crashing on request");
+	std::_Exit(EXIT_FAILURE);
 }
 
 json MediaServer::hello() {

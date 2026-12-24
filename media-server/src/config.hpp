@@ -14,6 +14,11 @@ struct Config {
 	// CONTROL_GRACE_SECONDS: with no coordinator for this long, every call is
 	// dropped. Nobody is left who could ever tell this server that a call ended.
 	int controlGraceSeconds = 30;
+	// HEARTBEAT_MS: how often this server tells the coordinator "I am alive".
+	int heartbeatMs = 250;
+	// ALLOW_CRASH=1: obey a "crash" message from the coordinator by ending
+	// the process on the spot. For demonstrations of a failure. Off unless set.
+	bool allowCrash = false;
 };
 
 // Reads the environment. Throws std::runtime_error if a value is not usable.

@@ -38,6 +38,9 @@ Config loadConfig() {
 	config.controlGraceSeconds = static_cast<int>(
 	    readNumber("CONTROL_GRACE_SECONDS", config.controlGraceSeconds, 1, 3600));
 
+	config.heartbeatMs = static_cast<int>(readNumber("HEARTBEAT_MS", config.heartbeatMs, 10, 10000));
+	config.allowCrash = readNumber("ALLOW_CRASH", 0, 0, 1) == 1;
+
 	// An empty ADVERTISED_IPS is allowed and means "advertise nothing extra".
 	if (const char *ips = std::getenv("ADVERTISED_IPS")) {
 		config.advertisedIps.clear();
