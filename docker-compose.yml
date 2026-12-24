@@ -1,0 +1,52 @@
+# Undrop, Phase 1: one media server, one signaling server, one web page.
+#
+#   docker compose up --build        start everything
+#   docker compose run --rm tests    run the automated test
+#   docker compose down -v           stop and remove everything
+#
+# Only two ports are published, both on 127.0.0.1 so that nothing is reachable
+# from other machines on the network:
+#   8080/tcp   the page and the signaling WebSocket (http://localhost:8080)
+#   40000/udp  audio packets to and from the media server
+
+name: undrop
+
+services:
+  media-server:
+    build: ./media-server
+    environment:
+      NODE_ID: media-1
+      CONTROL_PORT: "9000"
+      MEDIA_PORT: "40000"
+      # Extra addresses the media server tells browsers to try. 127.0.0.1 is
+      # for a browser on this machine, which reaches the port published below.
+      ADVERTISED_IPS: ${ADVERTISED_IPS:-127.0.0.1}
+    ports:
+      - "127.0.0.1:40000:40000/udp"
+
+  signaling:
+    build: ./signaling
+    environment:
+      PORT: "8081"
+      MEDIA_SERVER_URL: ws://media-server:9000
+    depends_on:
+      - media-server
+    # Healthy only once it has a working link to the media server.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  client:
+    build: ./client
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      signaling:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

@@ -281,3 +281,22 @@ was rejected, and why. Newest entries are at the bottom of each section.
   "not in a room" state.
 - **Why:** reconnecting is Phase 3. A hidden retry here would blur what the
   later phases measure.
+
+## Docker Compose
+
+### 2026-12-24: Two published ports, both on 127.0.0.1
+
+- **Chosen:** `127.0.0.1:8080` (TCP, page and signaling) and
+  `127.0.0.1:40000` (UDP, audio).
+- **Rejected:** publishing on all network interfaces, which is Docker's
+  default when no address is given.
+- **Why:** nothing here has a login. Binding to 127.0.0.1 keeps it reachable
+  from this machine only.
+
+### 2026-12-24: Start order comes from health checks
+
+- **Chosen:** the web server waits for signaling to be healthy, and
+  signaling is healthy only when its link to the media server is up.
+- **Rejected:** fixed sleeps.
+- **Why:** the stack is ready exactly when `docker compose up --wait`
+  returns, on a fast or a slow machine.
