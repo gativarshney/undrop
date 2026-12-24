@@ -8,7 +8,7 @@ Undrop is a small voice-calling system where a live call is meant to survive
 the crash of the media server carrying it. It is a learning project: a small,
 from-scratch copy of something large calling platforms already do.
 
-## Status: Phase 2 of 4, no failover yet
+## Status: Phase 3 of 4, calls survive a failed media server
 
 What exists today:
 
@@ -17,15 +17,29 @@ What exists today:
 - **Three media servers** run side by side. A **coordinator** decides which
   one carries each new call, always the least busy, and keeps the state of
   every running call in **Redis**.
+- **If a media server crashes or freezes, its calls move to another one.**
+  The coordinator notices, picks a new media server, and both browsers
+  connect to it by themselves. The people stay in the room.
 - The coordinator can crash and restart during a call. The call goes on, and
   the new coordinator reads back every call from Redis.
-- If a media server stops, the calls on it **end**. The people are told why
-  and can call again at once on a server that is running. Calls on the other
-  servers are not disturbed.
 
-Moving a live call to another server without hanging up is the goal of the
-next two phases and is not built yet. Nothing about speed or recovery time
-has been measured.
+This way of moving a call is a cold reconnect: nothing is prepared before
+the failure. A warm second connection, which should be faster, is the next
+phase and is not built yet.
+
+## Measured
+
+Silence in the audio when the media server of a call fails, in
+milliseconds. 30 failures of each kind, two listeners each.
+
+| How it failed | Shortest | Median | Longest |
+|---|---|---|---|
+| Crash (the process dies) | 150 | 180 | 230 |
+| Freeze (it goes quiet, nothing closes) | 909 | 1140 | 1199 |
+
+Everything ran on one computer, so these are a lower limit and say nothing
+about a real network. What was measured, how, every number, and how to
+repeat it: [docs/RESULTS.md](docs/RESULTS.md).
 
 ## What it will do
 
@@ -34,10 +48,11 @@ has been measured.
   each call. (Built.)
 - Keep the state of every live call in Redis, so that it outlives the
   coordinator. (Built.)
-- Notice when a media server crashes in the middle of a call, and move the
-  call to a healthy one so the conversation continues. (Next.)
+- Notice when a media server crashes or freezes in the middle of a call, and
+  move the call to a healthy one so the conversation continues. (Built and
+  measured.)
 - Keep a warm second connection ready, so the move is faster, and measure
-  the difference. (After that.)
+  the difference. (Next.)
 - Record what happened (call started, server died, call moved) as an ordered
   event log in Kafka. Kafka is only the record. It does not move calls.
 - Run the whole system locally with Docker. (Built.)
@@ -128,19 +143,21 @@ with fake microphones inside a container. A call counts as working only if,
 for 10 seconds, each browser's count of received audio packets is higher at
 every one-second sample, and the received audio is not silence.
 
-There are eight tests:
+There are ten tests:
 
 - In `tests/call.spec.ts`, the basics of one call: two people hear each
   other, leaving and joining again, a third person being refused, a closed
   tab freeing its place, and a refused microphone.
 - In `tests/servers.spec.ts`, the system around the call: three rooms land
-  on three media servers, the coordinator is killed and restarted during a
-  call, and a media server is killed while two calls run.
+  on three media servers, and the coordinator is killed and restarted during
+  a call.
+- In `tests/failover.spec.ts`, failing media servers: one is crashed during
+  a call, one is frozen during a call, and the last one running is killed.
 
-The second group stops real containers. For that the test container is
+The last two groups break real containers. For that the test container is
 given the Docker socket. Nothing else is.
 
-The coordinator's own rules also have 11 unit tests in
+The coordinator's own rules also have 17 unit tests in
 `coordinator/src/coordinator.test.ts`. They run every time its image is
 built, and a failure stops the build.
 
@@ -154,22 +171,37 @@ docker compose run --rm tests
 
 ## Trying a failure by hand
 
-With two tabs in a call, in another terminal:
+With two tabs in a call, press **Crash the media server carrying this
+call** on the page. That server's process ends for real. The drawing shows
+the call on another server a moment later, and the page shows how long the
+silence was.
+
+Other failures can be made from a terminal:
 
 ```
 docker compose restart coordinator
 ```
 
-The call goes on. Then find the media server that carries the call (the
-drawing on the page shows it) and stop it, for example:
+The call goes on. To freeze a media server instead of crashing it, find the
+one that carries the call in the drawing, then for example:
 
 ```
-docker compose kill media-1
+docker compose pause media-1
+docker compose unpause media-1
 ```
 
-Both tabs are told that the media server stopped. Press Join again in both
-and the call is placed on another one. Bring the stopped one back with
-`docker compose start media-1`.
+After about a second the call moves. When the frozen server wakes up, it is
+told to let go of the call.
+
+## Measuring
+
+```
+docker compose run --rm -e MEASURE=1 -e TRIALS=30 tests
+```
+
+This runs the measurements instead of the tests: 30 crashes and 30 freezes
+during one call, with the silence of each printed. It takes about five
+minutes. See [docs/RESULTS.md](docs/RESULTS.md).
 
 ## One page, two places
 
@@ -194,12 +226,13 @@ system is `http://localhost:8080`.
 
 - [docs/EXPLAIN.md](docs/EXPLAIN.md): what happens from clicking Join to
   hearing audio, step by step, with the file and function for each step.
-  Also how a media server is chosen, what is in Redis, and what happens
-  when a part stops.
+  Also how a media server is chosen, what is in Redis, and how a call is
+  moved when its media server fails.
 - [docs/PROTOCOL.md](docs/PROTOCOL.md): every message between the browser,
   signaling, the coordinator and the media servers.
 - [docs/DECISIONS.md](docs/DECISIONS.md): each design choice, what was
   rejected, and why.
+- [docs/RESULTS.md](docs/RESULTS.md): what was measured, and every number.
 - [docs/WIRESHARK.md](docs/WIRESHARK.md): how to capture a call and which
   packets to expect.
 

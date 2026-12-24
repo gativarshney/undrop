@@ -923,3 +923,50 @@ a:focus-visible {
 .break-it .console-note {
   margin-top: 0.6rem;
 }
+
+/* Measured results: a plain table, numbers lined up on the right. */
+.results {
+  width: 100%;
+  max-width: 38rem;
+  margin: 1.5rem 0;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.results caption {
+  padding-bottom: 0.75rem;
+  color: var(--mute);
+  font-size: 0.9375rem;
+  text-align: left;
+}
+
+.results th,
+.results td {
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: right;
+}
+
+.results th:first-child {
+  text-align: left;
+}
+
+.results thead th {
+  color: var(--mute);
+  font-size: 0.9375rem;
+  font-weight: 400;
+}
+
+.results tbody th {
+  font-weight: 400;
+}
+
+.results tbody td {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.results td + td,
+.results th + th {
+  padding-left: 1rem;
+}

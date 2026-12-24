@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Undrop: calls that don't drop when the server does</title>
-  <meta name="description" content="Undrop is a small voice-calling system, in development. The goal: if the server carrying a call crashes, another server takes over and the two people keep talking.">
+  <meta name="description" content="Undrop is a small voice-calling system. If the server carrying a call crashes, another server takes over and the call goes on. The silence in between was measured.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Undrop">
   <meta property="og:description" content="Calls that don't drop when the server does. A small voice-calling system, in development, explained in plain words.">
@@ -22,7 +22,7 @@
     <header class="masthead">
       <h1 class="wordmark">Undrop</h1>
       <p class="tagline">Calls that don't drop when the server does.</p>
-      <p class="lead">Undrop is a small voice-calling system. The goal: if the server carrying your call crashes, another server takes over and you keep talking. Today two people can talk through it, and calls are spread over three servers. The takeover is being built next.</p>
+      <p class="lead">Undrop is a small voice-calling system. The goal: if the server carrying your call crashes, another server takes over and you keep talking. That works now: the call moves by itself, and the silence in between was measured. A faster way to move it is being built next.</p>
     </header>
 
     <main>
@@ -79,7 +79,7 @@
 
       <!-- A drawing of the idea. Shown when there is no backend to talk to. -->
       <section class="stage" id="simulation" aria-labelledby="simulation-heading">
-        <h2 class="mode" id="simulation-heading">Simulation. No public Undrop server is running yet, so this is a drawing of the goal, not the live system</h2>
+        <h2 class="mode" id="simulation-heading">Simulation. No public Undrop server is running yet, so this is a drawing of what the real system does, not the live system</h2>
         <div class="stage-grid">
           <figure class="failover" id="failover">
             <svg class="failover-diagram" viewBox="0 -8 440 276" role="img" aria-labelledby="failover-title failover-desc">
@@ -130,7 +130,7 @@
           <div class="console">
             <p class="console-status" id="failover-status" aria-live="polite">When the server carrying a call goes dark, the call moves to another one.</p>
             <button class="button button-main crash" id="failover-crash" type="button" hidden>Crash the server carrying the call</button>
-            <p class="console-note">The pauses are for show. They are not measurements. Moving a call is not built yet.</p>
+            <p class="console-note">This drawing acts out what the real system does. The pauses are for show. The measured times are further down.</p>
           </div>
         </div>
       </section>
@@ -140,15 +140,36 @@
         <div class="band-body">
           <p>Two people open the page, type the same room name, and talk. Each person's voice goes to one of Undrop's own media servers, which passes it on to the other person.</p>
           <p>There are three media servers. A fourth program, the coordinator, decides which one carries each new call and always picks the least busy. It writes down where every call is, in a small database called Redis.</p>
-          <p>Because of that note, the coordinator can crash and start again in the middle of a call. Nobody in the call notices, and the new coordinator knows every call the old one placed.</p>
-          <p>If a media server stops, the calls on it still end. The people are told why and can call again at once, on a server that is running. Calls on the other servers are not disturbed. Moving a call by itself, without hanging up, is the next thing to build.</p>
+          <p>Every media server tells the coordinator "I am alive" four times a second. If one crashes, or freezes and goes quiet for a full second, the coordinator moves its calls to another server. Both browsers drop the dead connection and build a new one. Nobody has to press anything, and the call goes on after a short silence.</p>
+          <p>The coordinator itself can also crash and start again in the middle of a call. Nobody in the call notices, and the new coordinator knows every call the old one placed.</p>
+          <p>On your own computer, the page has a button that crashes the server carrying your call, for real, so you can watch this happen.</p>
+        </div>
+      </section>
+
+      <section class="band" id="measured" aria-labelledby="measured-heading">
+        <h2 id="measured-heading">What was measured</h2>
+        <div class="band-body band-body-wide">
+          <p class="band-intro">Two browsers are in a call. The server carrying it is made to fail, 30 times in each of two ways. Each browser reports how long no sound arrived: from the last piece of audio over the old server to the first piece over the new one.</p>
+          <table class="results">
+            <caption>Silence when the server fails, in thousandths of a second</caption>
+            <thead>
+              <tr><th scope="col">How the server failed</th><th scope="col">Shortest</th><th scope="col">Typical</th><th scope="col">Longest</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">It crashed</th><td>150</td><td>180</td><td>230</td></tr>
+              <tr><th scope="row">It froze</th><td>909</td><td>1140</td><td>1199</td></tr>
+            </tbody>
+          </table>
+          <p>A crash is noticed almost at once, because a dead program's connections close. Nearly all of that silence is the time to build the new connection, about 160 thousandths of a second. A frozen server closes nothing, so it is only noticed when it has been quiet for a full second. That wait is most of the second row.</p>
+          <p class="caveat">Read these with care. Everything ran on one computer, where a message between two parts takes almost no time. Across the internet, building a new connection takes longer, so these numbers are a lower limit and not a promise. One call was measured at a time. It is the gap in the arriving audio, which is not exactly what an ear hears. "Typical" is the middle value of 60.</p>
+          <p><a href="https://github.com/gativarshney/undrop/blob/main/docs/RESULTS.md">Every number, and how to repeat the measurement</a></p>
         </div>
       </section>
 
       <section class="band" id="checked" aria-labelledby="checked-heading">
         <h2 id="checked-heading">How it was checked</h2>
         <div class="band-body band-body-wide">
-          <p class="band-intro">A test program opens real browsers, gives each one a fake microphone that beeps, and puts them in rooms. Then it reads each browser's own counters. For the last three checks it stops real parts of the system while people are talking.</p>
+          <p class="band-intro">A test program opens real browsers, gives each one a fake microphone that beeps, and puts them in rooms. Then it reads each browser's own counters. For the last five checks it breaks real parts of the system while people are talking.</p>
           <ul class="checks">
             <li>Two people hear each other for 10 seconds. Sound must arrive in every single second, and it must not be silence.</li>
             <li>One person leaves and comes back. While alone, the other hears nothing. After the return, sound flows again.</li>
@@ -157,10 +178,12 @@
             <li>Someone refuses the microphone. The page says so and can be used again.</li>
             <li>Three calls at once land on three different media servers, and sound flows through all three.</li>
             <li>The coordinator is killed and started again during a call. Sound arrives in every second of it, and the new coordinator still knows the call.</li>
-            <li>A media server is killed during two calls. The two people on it are told and can call again on another server. The call on the other server never stops.</li>
+            <li>A media server is crashed during a call, with the button on the page. The call moves to another server by itself and sound flows again. A second call on another server never loses a second.</li>
+            <li>A media server is frozen during a call, so that it closes nothing and only goes quiet. The call moves. When the frozen server wakes up, it lets go of the call and disturbs nobody.</li>
+            <li>The last running media server is killed. With nowhere to move to, the call ends and both people are told why.</li>
           </ul>
-          <p class="proof">Last full run: 24 December 2026. All 8 checks passed, 3 times in a row. Before each run everything was wiped and started fresh.</p>
-          <p class="caveat">The check that kills the coordinator found a real fault the first time it ran: two of the three media servers crashed with it. That is fixed, and the check now watches for it. The system has not been tried yet with two real people and real microphones, and only the Chromium browser was tested.</p>
+          <p class="proof">Last full run: 24 December 2026. All 10 checks passed, 3 times in a row. Before each run everything was wiped and started fresh.</p>
+          <p class="caveat">The checks found real faults. Killing the coordinator made two of the three media servers crash with it. That is fixed, and the check now watches for it. The system has not been tried yet with two real people and real microphones, across a real network, or in any browser other than Chromium.</p>
           <p><a href="https://github.com/gativarshney/undrop/tree/main/tests">Read the tests on GitHub</a></p>
         </div>
       </section>
@@ -169,10 +192,9 @@
         <h2 id="missing-heading">Not built yet</h2>
         <div class="band-body band-body-wide">
           <ul class="checks checks-open">
-            <li>Moving a live call to a healthy server when its own server crashes. This is the promise in the name, and it does not exist yet.</li>
-            <li>Noticing a server that has frozen without closing its connections.</li>
-            <li>The warm second line, and the comparison between the two ways of recovering.</li>
-            <li>Many calls at once. Only a few calls at a time have been tried.</li>
+            <li>The warm second line: a spare connection that is already open when the server fails. It should make the silence shorter. That is a guess until it is measured.</li>
+            <li>Measurements across a real network, and with many calls at once.</li>
+            <li>Surviving the loss of the signaling server, or of a person's own internet connection. Only failing media servers and a failing coordinator are handled.</li>
             <li>A public server for the page at undrop.vercel.app. Until there is one, that page shows a drawing, and the real system runs on your own computer.</li>
           </ul>
         </div>
@@ -209,7 +231,7 @@
       </section>
 
       <section class="band" aria-labelledby="how-heading">
-        <h2 id="how-heading">How it will work</h2>
+        <h2 id="how-heading">How it works</h2>
         <div class="band-body">
           <ol class="sequence">
             <li>
@@ -218,11 +240,11 @@
             </li>
             <li>
               <h3>A coordinator keeps checking them</h3>
-              <p>Several times a second it asks each server "are you still there?". A server that stops answering is treated as dead.</p>
+              <p>Four times a second each server tells it "I am still here". A server whose connection closes, or that says nothing for a full second, is treated as dead.</p>
             </li>
             <li>
               <h3>Call details live outside the servers</h3>
-              <p>Who is in each call, and which server carries it, is kept in a shared store. So a server can pick up a call it has never seen before.</p>
+              <p>Who is in each call, and which server carries it, is kept in a shared store. So another server can pick up a call it has never seen before.</p>
             </li>
             <li>
               <h3>The call moves</h3>
@@ -235,7 +257,7 @@
       <section class="band" aria-labelledby="recover-heading">
         <h2 id="recover-heading">Two ways to recover</h2>
         <div class="band-body band-body-wide">
-          <p class="band-intro">Moving a call takes time, and during that time nobody hears anything. Undrop will build two ways of moving it and compare them.</p>
+          <p class="band-intro">Moving a call takes time, and during that time nobody hears anything. Undrop builds two ways of moving it and compares them. The first one works and is measured. The second one is next.</p>
 
           <div class="ways">
             <section class="way" aria-labelledby="cold-heading">
@@ -259,7 +281,7 @@
             </section>
           </div>
 
-          <p class="caveat">The blocks show how many steps happen in silence, not how long they take. The warm second line is a design guess that has not been tested. Undrop will measure both and report the difference here. Until then, this page has no numbers.</p>
+          <p class="caveat">The blocks show how many steps happen in silence, not how long they take. Cold reconnect is built, and its measured times are above. The warm second line is a design guess that has not been tested. It will be measured the same way and reported here.</p>
         </div>
       </section>
 
@@ -315,13 +337,13 @@
               <p>A coordinator places calls on three media servers, with call details in Redis.</p>
               <span class="state">Done and tested</span>
             </li>
-            <li class="current">
+            <li class="done">
               <p>Crash detection and cold reconnect, measured.</p>
-              <span class="state">In progress</span>
+              <span class="state">Done and measured</span>
             </li>
-            <li>
+            <li class="current">
               <p>The warm second line, measured against cold reconnect.</p>
-              <span class="state">Not started</span>
+              <span class="state">In progress</span>
             </li>
             <li>
               <p>The chaos tool, the Kafka record, and live dashboards.</p>

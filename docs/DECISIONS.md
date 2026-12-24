@@ -838,3 +838,22 @@ was rejected, and why. Newest entries are at the bottom of each section.
   of the measurement hit exactly that after 19 crashes, when a restart took
   more than half a minute.
 
+
+### 2026-12-24: One file holds every measured number, and it is generated
+
+- **Chosen:** `docs/RESULTS.md` is the only place numbers come from. The
+  page and the README copy from it and link to it. Its tables are made by a
+  script from the `RESULT` lines the measurement prints, not typed by
+  hand. It gives the shortest, median, 95th and longest value, and lists
+  every single number at the end. The published run is the last complete
+  one. An earlier complete run is mentioned where it differs.
+- **Rejected:** only an average. Only the best run. Numbers typed into the
+  page by hand. Merging the runs into one bigger sample.
+- **Why:** an average hides the long cases, and the long cases are the
+  ones a caller remembers. Typed numbers drift from the truth the first
+  time something is measured again. The two runs differ in the median for
+  a frozen server (959 and 1140 ms) with the same range, because the result
+  depends on where a freeze lands inside the 250 ms heartbeat cycle.
+  Saying so is more useful than a merged number that looks stable. The
+  page shows only shortest, median and longest, in plain words, because it
+  is for people who do not read percentiles.
