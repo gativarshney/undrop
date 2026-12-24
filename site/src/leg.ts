@@ -11,10 +11,12 @@ export interface LegHandlers {
   onState(state: RTCPeerConnectionState): void;
 }
 
-// What the browser has counted for the audio arriving on a leg.
+// What the browser has counted for the audio on a leg, in both directions.
 export interface Arrival {
   // How many audio packets have arrived.
   packets: number;
+  // How many audio packets this browser has sent on the leg.
+  sent: number;
   // When the newest one arrived, in milliseconds since 1970, or null if
   // none has arrived yet. The browser stamps each packet as it comes in.
   newestAt: number | null;
@@ -29,7 +31,7 @@ export class Leg {
 
   // The counters as they were when the call last looked. The call refreshes
   // this many times a second.
-  latest: Arrival = { packets: 0, newestAt: null, readAt: 0 };
+  latest: Arrival = { packets: 0, sent: 0, newestAt: null, readAt: 0 };
   // Since when audio has been coming in without a break. Null while silent.
   steadySince: number | null = null;
 
@@ -93,13 +95,15 @@ export class Leg {
 
   // Reads the browser's own counters for the audio arriving on this leg.
   async arrival(): Promise<Arrival> {
-    const arrival: Arrival = { packets: 0, newestAt: null, readAt: Date.now() };
+    const arrival: Arrival = { packets: 0, sent: 0, newestAt: null, readAt: Date.now() };
     const report = await this.connection.getStats();
     report.forEach((record) => {
       if (record.type === "inbound-rtp" && record.kind === "audio") {
         arrival.packets = record.packetsReceived ?? 0;
         arrival.newestAt = record.lastPacketReceivedTimestamp ?? null;
         arrival.readAt = record.timestamp;
+      } else if (record.type === "outbound-rtp" && record.kind === "audio") {
+        arrival.sent = record.packetsSent ?? 0;
       }
     });
     return arrival;

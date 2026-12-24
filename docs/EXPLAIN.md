@@ -58,7 +58,7 @@ the control link.
 
 **Where.**
 
-- Page: the submit handler in `site/src/main.ts` calls `Call.join()` in
+- Page: the submit handler in `site/src/live.ts` calls `Call.join()` in
   `site/src/call.ts`. The microphone is opened in `openMicrophone()`.
 - Web server: `site/nginx.conf` passes `/ws` on to signaling.
 - Signaling: `handleBrowserMessage()` and `join()` in
@@ -325,7 +325,7 @@ Opus, and plays it through an `<audio>` element. The stats panel reads the
 browser's own counters once a second.
 
 **Where.** `ontrack` in `Call.acceptOffer()` hands the stream to the page.
-`onRemoteAudio` in `site/src/main.ts` plays it. `readAudioStats()` in
+`onAudio` in `site/src/live.ts` plays it. `readAudioStats()` in
 `site/src/stats.ts` reads the numbers.
 
 ## Leaving
@@ -526,7 +526,7 @@ same messages and do the same work. Only the coordinator and the browsers
 know, and the C++ code did not change for this at all.
 
 In the browser, `Call` in `site/src/call.ts` keeps a map of connections by
-media server name, and `site/src/main.ts` keeps one audio player for each.
+media server name, and `site/src/live.ts` keeps one audio player for each.
 Both players run all the time. The one that is not chosen is muted. So
 switching is two mute switches, and no player has to start.
 
@@ -613,15 +613,15 @@ move began. It waits after the audio is switched, never before.
 ### Trying it
 
 On the page at `http://localhost:8080`, in a call between two tabs, press
-**Crash the media server carrying this call**. With the box "Keep a second
-connection ready on another server" ticked, the standby takes over. Untick
-it in both tabs before joining to see a cold reconnect instead. The page
-shows the silence and which of the two happened. The page asks the coordinator, the coordinator
+**Kill it** on the server that carries the call. With the box "Keep a
+standby" ticked, the standby takes over. Untick it in both tabs before
+joining to see a cold reconnect instead. The page shows the silence and
+which of the two happened. The page asks the coordinator, the coordinator
 tells that media server to end its process, and the media server calls
 `_Exit`, which stops it on the spot with no cleanup (`MediaServer::crash()`).
 Everything after that is the system reacting to a real failure.
 
-To freeze one instead, find it in the drawing and run for example
+To freeze one instead, find it in the picture and run for example
 `docker compose pause media-1`, and later `docker compose unpause media-1`.
 
 ## What RTCP does and does not do here

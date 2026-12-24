@@ -1,417 +1,333 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Undrop: calls that don't drop when the server does</title>
-  <meta name="description" content="Undrop is a small voice-calling system. If the server carrying a call crashes, another server takes over and the call goes on. The silence in between was measured.">
-  <meta property="og:type" content="website">
-  <meta property="og:title" content="Undrop">
-  <meta property="og:description" content="Calls that don't drop when the server does. A small voice-calling system, in development, explained in plain words.">
-  <meta property="og:url" content="https://undrop.vercel.app/">
-  <meta name="theme-color" content="#0f141b">
-  <meta name="color-scheme" content="dark">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f141b'/%3E%3Cpath d='M4 16h24' stroke='%23f5b83d' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='6.5' fill='%23f5b83d'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css">
-  <script src="config.js"></script>
-  <script src="simulation.js" defer></script>
-  <script type="module" src="js/main.js"></script>
-</head>
-<body data-mode="simulation">
-  <div class="page">
-    <header class="masthead">
-      <h1 class="wordmark">Undrop</h1>
-      <p class="tagline">Calls that don't drop when the server does.</p>
-      <p class="lead">Undrop is a small voice-calling system. If the server carrying your call crashes, another server takes over and you keep talking. Every call keeps a second connection ready on another server, so there is almost nothing to wait for. How long the silence is, with and without that second connection, was measured.</p>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Undrop: a call that outlives its server</title>
+    <meta
+      name="description"
+      content="A small voice-calling system where a live call survives the crash of the server that carries it. Watch it happen."
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0a0b0d" />
+    <link rel="preload" href="fonts/instrument-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="styles.css" />
+    <!-- Says where this copy of the page finds a backend. See the file. -->
+    <script src="config.js"></script>
+    <script type="module" src="js/main.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#system">Skip to the system</a>
+
+    <header class="top">
+      <a class="wordmark" href="./" aria-label="Undrop, start page">undrop</a>
+      <nav aria-label="On this page">
+        <a href="#measured">Measured</a>
+        <a href="#checked">Checked</a>
+        <a href="#open">Not built</a>
+        <a href="https://github.com/gativarshney/undrop">Code</a>
+      </nav>
     </header>
 
     <main>
-      <!-- The real thing. Shown by js/main.js when a backend can be reached. -->
-      <section class="stage" id="live" aria-labelledby="live-heading" hidden>
-        <h2 class="mode" id="live-heading">Live. This page is connected to a running Undrop system at <span id="backend-host"></span></h2>
-        <div class="stage-grid">
-          <!-- js/servers.ts puts the drawing of the three media servers here. -->
-          <figure class="failover" id="live-servers">
-            <div class="failover-ends" aria-hidden="true">
-              <span>You</span>
-              <span>Media servers</span>
-              <span>The other person</span>
-            </div>
-            <dl class="numbers servers" id="server-list" aria-label="Media servers"></dl>
-            <p class="console-note stale-note">The coordinator is not answering right now. Calls do not depend on it and keep running.</p>
-          </figure>
+      <section class="hero" aria-labelledby="headline">
+        <h1 id="headline">A call that <em>outlives</em> its server.</h1>
+        <p class="lede">
+          A call runs through one audio server while a second one already receives the same audio, so you can kill
+          the first and watch the call move.
+        </p>
 
-          <div class="console">
-            <form id="join-form" class="call-form">
-              <label for="room">Room name</label>
-              <div class="call-row">
-                <input id="room" name="room" type="text" value="demo" maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" autocomplete="off" spellcheck="false" required>
-                <button id="join" type="submit" class="button button-main">Join</button>
-                <button id="leave" type="button" class="button" disabled>Leave</button>
-                <button id="mute" type="button" class="button" aria-pressed="false" disabled>Mute</button>
-              </div>
-              <label class="option" for="warm">
-                <input id="warm" name="warm" type="checkbox" checked>
-                Keep a second connection ready on another server
-              </label>
-              <p id="source-note" class="console-note"></p>
-            </form>
-            <p id="status" class="console-status" role="status" aria-live="polite">Not in a room.</p>
-            <p class="console-note">To try it alone, open this page in two tabs, use the same room name in both, and join. Wear headphones, or the two tabs will echo.</p>
-            <p id="limits-note" class="console-note"></p>
+        <!-- Only with a backend: the controls of a real call. -->
+        <div class="controls only-live">
+          <form class="call-form" id="join-form">
+            <label for="room">Room</label>
+            <input id="room" name="room" type="text" value="demo" maxlength="64" autocomplete="off" spellcheck="false" />
+            <label class="tick"><input id="warm" type="checkbox" checked /> Keep a standby</label>
+            <button class="primary" id="join" type="submit">Start a call</button>
+            <button id="mute" type="button" aria-pressed="false" disabled>Mute</button>
+            <button id="leave" type="button" disabled>Leave</button>
+          </form>
+          <p class="status" id="status" role="status" aria-live="polite">Not in a call.</p>
+          <a class="open-other" id="open-other" target="_blank" rel="noopener" hidden>Open the other person</a>
+          <p class="unreachable">
+            The live system at <span id="backend-host"></span> is not answering.
+            <a href="?simulation">Watch the simulation</a>
+          </p>
+        </div>
 
-            <div class="break-it">
-              <button id="crash-server" type="button" class="button crash" disabled>Crash the media server carrying this call</button>
-              <p class="console-note">This is not acted out. It ends that server's process for real, for everyone on it. The call should move to another server by itself.</p>
-              <p id="crash-note" class="console-note" role="status" aria-live="polite"></p>
-            </div>
+        <!--
+          The picture of the system. The parts are ordinary elements, placed
+          by CSS. The lines between them, and everything that moves, are
+          drawn on the two canvases by js/flow.js: one under the parts and
+          one over them. Each part says what it does and what it is written
+          in, in its data attributes.
+        -->
+        <div class="stage" id="system" data-mode="simulation">
+          <canvas class="lines" aria-hidden="true"></canvas>
+          <p class="stage-mode" id="mode-label">This picture needs JavaScript.</p>
 
-            <h3 class="numbers-heading" id="numbers-heading">Live audio numbers</h3>
-            <dl class="numbers" aria-labelledby="numbers-heading">
-              <div><dt>Media server</dt><dd id="node">none</dd></div>
-              <div><dt>Standby server</dt><dd id="standby">none</dd></div>
-              <div><dt>Packets sent</dt><dd id="stat-sent">0</dd></div>
-              <div><dt>Packets received</dt><dd id="stat-received">0</dd></div>
-              <div><dt>Jitter (ms)</dt><dd id="stat-jitter">0</dd></div>
-              <div><dt>Packets lost</dt><dd id="stat-lost">0</dd></div>
-              <div><dt>Times this call was moved</dt><dd id="stat-moves">0</dd></div>
-              <div><dt>Silence during the last move (ms)</dt><dd id="stat-gap">none yet</dd></div>
-              <div><dt>How the last move was done</dt><dd id="stat-how">none yet</dd></div>
-            </dl>
-            <p class="console-note">These come from the browser itself, once a second. "Packets received" keeps rising while the other person is in the room, and starts again from zero after a move, because a move is a new connection.</p>
+          <div
+            class="part"
+            data-part="signaling"
+            data-does="Passes the messages that set up a call between the browsers and the coordinator. Audio never goes through it."
+            data-made="TypeScript on Node.js, WebSocket"
+          >
+            <button class="part-open" type="button" aria-expanded="false">
+              <span class="part-name">Call setup</span> <span class="part-tech">signaling</span>
+            </button>
+            <span class="part-state"></span>
           </div>
-        </div>
-      </section>
 
-      <!-- A drawing of the idea. Shown when there is no backend to talk to. -->
-      <section class="stage" id="simulation" aria-labelledby="simulation-heading">
-        <h2 class="mode" id="simulation-heading">Simulation. No public Undrop server is running yet, so this is a drawing of what the real system does, not the live system</h2>
-        <div class="stage-grid">
-          <figure class="failover" id="failover">
-            <svg class="failover-diagram" viewBox="0 -8 440 276" role="img" aria-labelledby="failover-title failover-desc">
-              <title id="failover-title">A call moving between servers</title>
-              <desc id="failover-desc">Two people are joined by a line that runs through one of three servers, A, B and C. When that server goes dark, the line moves to another server.</desc>
-
-              <g class="routes">
-                <path d="M10 130 C120 130 124 40 220 40 S320 130 430 130"/>
-                <path d="M10 130 H430"/>
-                <path d="M10 130 C120 130 124 220 220 220 S320 130 430 130"/>
-              </g>
-
-              <g class="lines">
-                <path class="line s1" pathLength="1" d="M10 130 C120 130 124 40 220 40 S320 130 430 130"/>
-                <path class="line s2" pathLength="1" d="M10 130 H430"/>
-                <path class="line s3" pathLength="1" d="M10 130 C120 130 124 220 220 220 S320 130 430 130"/>
-              </g>
-
-              <g class="node s1">
-                <circle class="halo" cx="220" cy="40" r="27"/>
-                <circle class="server" cx="220" cy="40" r="16"/>
-                <text class="letter" x="220" y="40">A</text>
-              </g>
-              <g class="node s2">
-                <circle class="halo" cx="220" cy="130" r="27"/>
-                <circle class="server" cx="220" cy="130" r="16"/>
-                <text class="letter" x="220" y="130">B</text>
-              </g>
-              <g class="node s3">
-                <circle class="halo" cx="220" cy="220" r="27"/>
-                <circle class="server" cx="220" cy="220" r="16"/>
-                <text class="letter" x="220" y="220">C</text>
-              </g>
-
-              <g class="ends">
-                <circle cx="10" cy="130" r="7"/>
-                <circle cx="430" cy="130" r="7"/>
-              </g>
-            </svg>
-            <div class="failover-ends" aria-hidden="true">
-              <span>You</span>
-              <span>Three servers</span>
-              <span>Your friend</span>
-            </div>
-          </figure>
-
-
-          <div class="console">
-            <p class="console-status" id="failover-status" aria-live="polite">When the server carrying a call goes dark, the call moves to another one.</p>
-            <button class="button button-main crash" id="failover-crash" type="button" hidden>Crash the server carrying the call</button>
-            <p class="console-note">This drawing acts out what the real system does. The pauses are for show. The measured times are further down.</p>
+          <div
+            class="part"
+            data-part="coordinator"
+            data-does="Decides which audio server carries each call, listens for their heartbeats, and moves a call when its server is gone."
+            data-made="TypeScript on Node.js"
+          >
+            <button class="part-open" type="button" aria-expanded="false">
+              <span class="part-name">Control</span> <span class="part-tech">coordinator</span>
+            </button>
+            <span class="part-state"></span>
+            <!-- One bar for each audio server: how long since its last heartbeat. -->
+            <ul class="ears" aria-hidden="true">
+              <li><i></i></li>
+              <li><i></i></li>
+              <li><i></i></li>
+            </ul>
           </div>
-        </div>
-      </section>
 
-      <section class="band" id="today" aria-labelledby="today-heading">
-        <h2 id="today-heading">What it does today</h2>
-        <div class="band-body">
-          <p>Two people open the page, type the same room name, and talk. Each person's voice goes to one of Undrop's own media servers, which passes it on to the other person.</p>
-          <p>There are three media servers. A fourth program, the coordinator, decides which ones work for each new call and always picks the least busy. It writes down where every call is, in a small database called Redis.</p>
-          <p>Every call gets two of the three servers. One carries the call. The other is a standby: each browser has a second, complete connection to it and sends its voice to both. Only one of the two is played.</p>
-          <p>Every media server tells the coordinator "I am alive" four times a second. If the server carrying a call crashes, the coordinator says so at once and both browsers play the standby's audio instead. If it freezes and only goes quiet, a browser does not wait to be told: after a tenth of a second without audio from one server, while the other keeps delivering, it switches by itself. Then the call is given a new standby, so it can survive the next failure too.</p>
-          <p>The standby can be switched off with a box on the page. Then the older way is used: after the failure each browser builds a new connection to another server. That also works, with a longer silence.</p>
-          <p>The coordinator itself can also crash and start again in the middle of a call. Nobody in the call notices, and the new coordinator knows every call the old one placed.</p>
-          <p>On your own computer, the page has a button that crashes the server carrying your call, for real, so you can watch this happen.</p>
-        </div>
-      </section>
+          <div
+            class="part"
+            data-part="redis"
+            data-does="Remembers which server carries which call, so a coordinator that restarts knows at once."
+            data-made="Redis 8, used as it is"
+          >
+            <button class="part-open" type="button" aria-expanded="false">
+              <span class="part-name">Memory</span> <span class="part-tech">Redis</span>
+            </button>
+            <span class="part-state"></span>
+          </div>
 
-      <section class="band" id="measured" aria-labelledby="measured-heading">
-        <h2 id="measured-heading">What was measured</h2>
-        <div class="band-body band-body-wide">
-          <p class="band-intro">Two browsers are in a call. The server carrying it is made to fail, 30 times in each of two ways, once without a standby and once with one. Each browser reports how long it had no sound to play.</p>
-          <table class="results">
-            <caption>Silence when the server fails, in thousandths of a second</caption>
-            <thead>
-              <tr><th scope="col">How the server failed</th><th scope="col">Without a standby, typical</th><th scope="col">Longest</th><th scope="col">With a standby, typical</th><th scope="col">Longest</th></tr>
-            </thead>
-            <tbody>
-              <tr><th scope="row">It crashed</th><td>211</td><td>615</td><td>20</td><td>56</td></tr>
-              <tr><th scope="row">It froze</th><td>1060</td><td>1220</td><td>130</td><td>160</td></tr>
-            </tbody>
-          </table>
-          <p>Without a standby, a new connection has to be built after the failure. That takes about 188 thousandths of a second here. A frozen server is worse, because it closes nothing: the coordinator only gives up on it after a full second of quiet, and all of that is silence.</p>
-          <p>With a standby, nothing is built. After a crash the browser is told and switches. Audio comes in pieces 20 thousandths of a second apart, so a silence that short means that not one piece was missing. After a freeze the browser switches by itself once one server has been quiet for a tenth of a second.</p>
-          <p>The price: each browser sends and receives its audio twice, about 71 instead of 35 kilobits per second, and two servers work for one call.</p>
-          <p class="caveat">Read these with care. Everything ran on one computer, where a message between two parts takes almost no time. Across the internet, building a new connection takes longer, so the numbers without a standby are a lower limit and not a promise. The numbers with a standby should depend less on the network, but that was not measured. One call was measured at a time. It is the gap in the arriving audio, which is not exactly what an ear hears. "Typical" is the middle value of 60.</p>
-          <p><a href="https://github.com/gativarshney/undrop/blob/main/docs/RESULTS.md">Every number, and how to repeat the measurement</a></p>
-        </div>
-      </section>
+          <div
+            class="part person"
+            data-part="you"
+            data-does="Sends one voice to every server of the call and plays the other voice from one of them."
+            data-made="TypeScript in the browser, WebRTC"
+          >
+            <button class="part-open" type="button" aria-expanded="false">
+              <span class="part-name only-live">You</span>
+              <span class="part-name only-simulation"><span class="long">Caller </span>A</span>
+              <span class="part-tech">browser</span>
+            </button>
+            <span class="part-state"></span>
+          </div>
 
-      <section class="band" id="checked" aria-labelledby="checked-heading">
-        <h2 id="checked-heading">How it was checked</h2>
-        <div class="band-body band-body-wide">
-          <p class="band-intro">A test program opens real browsers, gives each one a fake microphone that beeps, and puts them in rooms. Then it reads each browser's own counters. For seven of the checks it breaks real parts of the system while people are talking.</p>
-          <ul class="checks">
-            <li>Two people hear each other for 10 seconds. Sound must arrive in every single second, and it must not be silence.</li>
-            <li>One person leaves and comes back. While alone, the other hears nothing. After the return, sound flows again.</li>
-            <li>A third person is turned away with a clear message, and the two in the room are not disturbed.</li>
-            <li>Someone closes the tab without leaving. Their place is freed for the next person.</li>
-            <li>Someone refuses the microphone. The page says so and can be used again.</li>
-            <li>Three calls at once land on three different media servers, and sound flows through all three.</li>
-            <li>The coordinator is killed and started again during a call. Sound arrives in every second of it, and the new coordinator still knows the call.</li>
-            <li>Without a standby, a media server is crashed during a call, with the button on the page. The call moves to another server by itself and sound flows again. A second call on another server never loses a second.</li>
-            <li>Without a standby, a media server is frozen during a call, so that it closes nothing and only goes quiet. The call moves. When the frozen server wakes up, it lets go of the call and disturbs nobody.</li>
-            <li>The last running media server is killed. With nowhere to move to, the call ends and both people are told why.</li>
-            <li>A call with a standby: both people are connected to two servers, the standby is ready, and each page plays the server that carries the call.</li>
-            <li>The server carrying a call with a standby is crashed. The standby takes over, and sound arrives in every single second across the crash. Then that server is crashed too, and the third one takes over.</li>
-            <li>The server carrying a call is frozen. Each browser switches to the standby by itself, before the coordinator can know.</li>
-            <li>The standby of a call is killed. The call is not disturbed, and it gets a new standby.</li>
-          </ul>
-          <p class="proof">Last full run: 24 December 2026. All 14 checks passed, 3 times in a row. Before each run everything was wiped and started fresh.</p>
-          <p class="caveat">The checks found real faults. Killing the coordinator made two of the three media servers crash with it. And the measurement found one the checks had missed: a page could end up playing the standby's audio without knowing it, so a later failure was handled wrongly. Both are fixed, and the checks now watch for them. The system has not been tried yet with two real people and real microphones, across a real network, or in any browser other than Chromium.</p>
-          <p><a href="https://github.com/gativarshney/undrop/tree/main/tests">Read the tests on GitHub</a></p>
-        </div>
-      </section>
+          <dl class="servers" id="server-list">
+            <div
+              class="part server"
+              data-part="server-1"
+              data-node="media-1"
+              data-does="Takes in each person's audio and passes it on to the other."
+              data-made="C++17, libdatachannel"
+            >
+              <dt>
+                <button class="part-open" type="button" aria-expanded="false">
+                  <span class="part-name">Audio server</span> <span class="part-tech">media-1</span>
+                </button>
+              </dt>
+              <dd class="part-state"></dd>
+            </div>
+            <div
+              class="part server"
+              data-part="server-2"
+              data-node="media-2"
+              data-does="Takes in each person's audio and passes it on to the other."
+              data-made="C++17, libdatachannel"
+            >
+              <dt>
+                <button class="part-open" type="button" aria-expanded="false">
+                  <span class="part-name">Audio server</span> <span class="part-tech">media-2</span>
+                </button>
+              </dt>
+              <dd class="part-state"></dd>
+            </div>
+            <div
+              class="part server"
+              data-part="server-3"
+              data-node="media-3"
+              data-does="Takes in each person's audio and passes it on to the other."
+              data-made="C++17, libdatachannel"
+            >
+              <dt>
+                <button class="part-open" type="button" aria-expanded="false">
+                  <span class="part-name">Audio server</span> <span class="part-tech">media-3</span>
+                </button>
+              </dt>
+              <dd class="part-state"></dd>
+            </div>
+          </dl>
 
-      <section class="band" id="missing" aria-labelledby="missing-heading">
-        <h2 id="missing-heading">Not built yet</h2>
-        <div class="band-body band-body-wide">
-          <ul class="checks checks-open">
-            <li>A public server for the page at undrop.vercel.app. The setup for one is written and was tried on one computer, but no public machine is running. Until there is one, that page shows a drawing, and the real system runs on your own computer.</li>
-            <li>Measurements across a real network, with many calls at once, or with video, where sending everything twice costs much more.</li>
-            <li>Surviving the loss of the signaling server, or of a person's own internet connection. Only failing media servers and a failing coordinator are handled.</li>
-            <li>A way in for people whose network blocks the audio ports. Undrop has no relay for them.</li>
-            <li>A record of what happened to each call, a tool that breaks things on a schedule, and dashboards.</li>
+          <div
+            class="part person"
+            data-part="other"
+            data-does="The second browser in the call. It does exactly what the first one does."
+            data-made="TypeScript in the browser, WebRTC"
+          >
+            <button class="part-open" type="button" aria-expanded="false">
+              <span class="part-name only-live"><span class="long">The other person</span><span class="short">Them</span></span>
+              <span class="part-name only-simulation"><span class="long">Caller </span>B</span>
+              <span class="part-tech">browser</span>
+            </button>
+            <span class="part-state"></span>
+          </div>
+
+          <canvas class="traffic" aria-hidden="true"></canvas>
+
+          <!-- Moved by js/scene.js onto the server that carries the call. -->
+          <button class="kill" id="crash-server" type="button" hidden>Kill it</button>
+
+          <!-- The length of the last silence, on the line the audio came back on. -->
+          <p class="gap" id="gap" hidden><b></b> <span>without audio</span></p>
+
+          <div class="card" hidden>
+            <p class="card-name"></p>
+            <p class="card-does" id="card-does"></p>
+            <p class="card-made" id="card-made"></p>
+            <p class="card-live"></p>
+          </div>
+
+          <!-- Reads each step of a failure out to a screen reader. -->
+          <div class="said" role="log"></div>
+
+          <ul class="legend" aria-hidden="true">
+            <li class="legend-played"><span class="only-live">audio you hear</span><span class="only-simulation">audio being heard</span></li>
+            <li class="legend-standby">the same audio, standing by</li>
+            <li class="legend-beat">heartbeat</li>
+            <li class="legend-message">message</li>
           </ul>
         </div>
-      </section>
 
-      <section class="band" id="run-it" aria-labelledby="run-heading">
-        <h2 id="run-heading">Run the real thing</h2>
-        <div class="band-body">
-          <p>The system runs on your own computer with one command. You need Docker and nothing else.</p>
-          <ol class="sequence">
-            <li>
-              <h3>Get the code</h3>
-              <p><code>git clone https://github.com/gativarshney/undrop</code></p>
-            </li>
-            <li>
-              <h3>Start it</h3>
-              <p><code>docker compose up --build</code>, run inside the <code>undrop</code> folder. The first start takes a few minutes.</p>
-            </li>
-            <li>
-              <h3>Open it</h3>
-              <p>Go to <code>http://localhost:8080</code>. It is this same page, now connected to the system running on your machine.</p>
-            </li>
-          </ol>
-        </div>
-      </section>
-
-      <section class="band" aria-labelledby="problem-heading">
-        <h2 id="problem-heading">The problem</h2>
-        <div class="band-body">
-          <p>On a voice call, your voice does not travel straight to the other person. It is cut into small packets, a new one every few hundredths of a second, and each packet passes through a media server that hands it on.</p>
-          <p>If that server crashes in the middle of the call, the packets have nowhere to go. The line goes silent and both people have to call again.</p>
-          <p>Large calling platforms already handle this, with big teams behind them. Undrop is a small copy of that ability, written from scratch to learn how it works and to measure it honestly. It is a learning project, not a product.</p>
-        </div>
-      </section>
-
-      <section class="band" aria-labelledby="how-heading">
-        <h2 id="how-heading">How it works</h2>
-        <div class="band-body">
-          <ol class="sequence">
-            <li>
-              <h3>Several media servers run side by side</h3>
-              <p>One of them carries your call. A second one stands by: your browser is connected to it too.</p>
-            </li>
-            <li>
-              <h3>A coordinator keeps checking them</h3>
-              <p>Four times a second each server tells it "I am still here". A server whose connection closes, or that says nothing for a full second, is treated as dead.</p>
-            </li>
-            <li>
-              <h3>Call details live outside the servers</h3>
-              <p>Who is in each call, and which server carries it, is kept in a shared store. So another server can pick up a call it has never seen before.</p>
-            </li>
-            <li>
-              <h3>The call moves</h3>
-              <p>When a server dies, the coordinator hands its calls to their standby, which both browsers are already connected to. Without a standby, the browsers build a new connection to a healthy server.</p>
-            </li>
-          </ol>
-        </div>
-      </section>
-
-      <section class="band" aria-labelledby="recover-heading">
-        <h2 id="recover-heading">Two ways to recover</h2>
-        <div class="band-body band-body-wide">
-          <p class="band-intro">Moving a call takes time, and during that time nobody hears anything. Undrop builds two ways of moving it and compares them. Both work, and both are measured.</p>
-
-          <div class="ways">
-            <section class="way" aria-labelledby="cold-heading">
-              <h3 id="cold-heading">Cold reconnect</h3>
-              <p>After the crash, each browser builds a fresh connection to a healthy server.</p>
-              <ol class="track track-cold" aria-label="Steps in a cold reconnect">
-                <li class="quiet">Crash noticed</li>
-                <li class="quiet">New server chosen</li>
-                <li class="quiet">New connection set up</li>
-                <li class="sound">Audio is back</li>
-              </ol>
-            </section>
-
-            <section class="way" aria-labelledby="warm-heading">
-              <h3 id="warm-heading">Warm standby</h3>
-              <p>Each browser quietly keeps a second connection open to a different server. Voice audio is small, so the spare line is cheap.</p>
-              <ol class="track track-warm" aria-label="Steps with a warm standby">
-                <li class="quiet">Crash noticed</li>
-                <li class="sound">Switch to the line that is already open. Audio is back</li>
-              </ol>
-            </section>
+        <div class="desk">
+          <div class="desk-notes">
+            <p class="only-live note" id="crash-note" role="status" aria-live="polite"></p>
+            <ol class="events" id="events" aria-label="What just happened, in order" hidden></ol>
+            <p class="only-live note" id="limits-note"></p>
           </div>
 
-          <p class="caveat">The blocks show how many steps happen in silence, not how long they take. The measured times of both are above.</p>
-        </div>
-      </section>
-
-      <section class="band" aria-labelledby="parts-heading">
-        <h2 id="parts-heading">The parts</h2>
-        <div class="band-body band-body-wide">
-          <dl class="glossary">
-            <div>
-              <dt>Browser page</dt>
-              <dd>Where you join a call, mute, and watch live numbers about the audio.</dd>
-            </div>
-            <div>
-              <dt>Signaling server</dt>
-              <dd>Carries the short setup conversation before audio can flow: who is joining, and where packets should go. Written in TypeScript.</dd>
-            </div>
-            <div>
-              <dt>Media server</dt>
-              <dd>Receives each person's audio packets and passes them to the other person. Written in C++, because this is the part that handles every packet.</dd>
-            </div>
-            <div>
-              <dt>Coordinator</dt>
-              <dd>Decides which media server carries which call, watches their health, and moves calls away from a dead one.</dd>
-            </div>
-            <div>
-              <dt>Redis</dt>
-              <dd>The shared store that holds the details of every live call.</dd>
-            </div>
-            <div>
-              <dt>Kafka</dt>
-              <dd>An ordered record of what happened: call started, server died, call moved.</dd>
-            </div>
-            <div>
-              <dt>Chaos tool</dt>
-              <dd>Starts many test calls and kills servers at random, to see what really happens.</dd>
-            </div>
-            <div>
-              <dt>Docker</dt>
-              <dd>Packs all of the above so the whole system starts with one command.</dd>
-            </div>
+          <dl class="only-live readout" aria-label="The connection you hear, in numbers">
+            <div><dt>Carried by</dt><dd id="node">none</dd></div>
+            <div><dt>Standby</dt><dd id="standby">none</dd></div>
+            <div><dt>Moves</dt><dd id="stat-moves">0</dd></div>
+            <div><dt>Last move</dt><dd id="stat-how">none yet</dd></div>
+            <div><dt>Silence, ms</dt><dd id="stat-gap">none yet</dd></div>
+            <div><dt>Packets sent</dt><dd id="stat-sent">0</dd></div>
+            <div><dt>Packets received</dt><dd id="stat-received">0</dd></div>
+            <div><dt>Jitter, ms</dt><dd id="stat-jitter">0</dd></div>
+            <div><dt>Packets lost</dt><dd id="stat-lost">0</dd></div>
           </dl>
         </div>
       </section>
 
-      <section class="band" aria-labelledby="plan-heading">
-        <h2 id="plan-heading">Build plan</h2>
-        <div class="band-body band-body-wide">
-          <ol class="plan">
-            <li class="done">
-              <p>Two browser tabs talk to each other through one C++ media server.</p>
-              <span class="state">Done and tested</span>
-            </li>
-            <li class="done">
-              <p>A coordinator places calls on three media servers, with call details in Redis.</p>
-              <span class="state">Done and tested</span>
-            </li>
-            <li class="done">
-              <p>Crash detection and cold reconnect, measured.</p>
-              <span class="state">Done and measured</span>
-            </li>
-            <li class="done">
-              <p>A warm standby for every call, measured against cold reconnect.</p>
-              <span class="state">Done and measured</span>
-            </li>
-            <li>
-              <p>A public server, so that this page works for everyone.</p>
-              <span class="state">Prepared, not running</span>
-            </li>
-            <li>
-              <p>The chaos tool, the Kafka record, and live dashboards.</p>
-              <span class="state">Not started</span>
-            </li>
-            <li>
-              <p>A write-up, a short video, and the measured results on this page.</p>
-              <span class="state">Not started</span>
-            </li>
-          </ol>
-        </div>
+      <section class="measured" id="measured" aria-labelledby="measured-title">
+        <h2 id="measured-title">Silence when the server dies</h2>
+        <p class="section-note only-simulation">Pick one to watch it in the picture.</p>
+
+        <!--
+          Each bar runs from the shortest to the longest of 60 measured
+          silences, and the mark is the one in the middle. All on one scale
+          of 0 to 1250 ms: left and width are that many percent of it.
+        -->
+        <ol class="cases">
+          <li>
+            <button class="case" type="button" data-case="standby-crash" aria-pressed="false">
+              <span class="case-what">Crashes <small>with a standby</small></span>
+              <span class="case-plot"><i style="left: 0.56%; width: 3.92%"></i><b style="left: 1.6%"></b></span>
+              <span class="case-value">20 ms <small>7 to 56</small></span>
+            </button>
+          </li>
+          <li>
+            <button class="case" type="button" data-case="standby-freeze" aria-pressed="false">
+              <span class="case-what">Freezes <small>with a standby</small></span>
+              <span class="case-plot"><i style="left: 8%; width: 4.8%"></i><b style="left: 10.4%"></b></span>
+              <span class="case-value">130 ms <small>100 to 160</small></span>
+            </button>
+          </li>
+          <li>
+            <button class="case" type="button" data-case="plain-crash" aria-pressed="false">
+              <span class="case-what">Crashes <small>no standby</small></span>
+              <span class="case-plot"><i style="left: 13.52%; width: 35.68%"></i><b style="left: 16.88%"></b></span>
+              <span class="case-value">211 ms <small>169 to 615</small></span>
+            </button>
+          </li>
+          <li>
+            <button class="case" type="button" data-case="plain-freeze" aria-pressed="false">
+              <span class="case-what">Freezes <small>no standby</small></span>
+              <span class="case-plot"><i style="left: 73.52%; width: 24.08%"></i><b style="left: 84.8%"></b></span>
+              <span class="case-value">1060 ms <small>919 to 1220</small></span>
+            </button>
+          </li>
+        </ol>
+        <p class="axis" aria-hidden="true">
+          <span class="axis-scale"><i>0 ms</i><i>250</i><i>500</i><i>750</i><i>1000</i><i>1250</i></span>
+        </p>
+
+        <dl class="facts">
+          <div><dt>The mark</dt><dd>the middle of 60 numbers: 30 failures, 2 listeners. The bar is shortest to longest</dd></div>
+          <div><dt>How</dt><dd>a real server stopped or frozen under a running call</dd></div>
+          <div><dt>Where</dt><dd>one computer, not the internet</dd></div>
+          <div><dt>When</dt><dd>24 December 2026</dd></div>
+          <div><dt>Price of a standby</dt><dd>71 instead of 35 kbit/s sent by each browser</dd></div>
+          <div>
+            <dt>Method and every number</dt>
+            <dd><a href="https://github.com/gativarshney/undrop/blob/main/docs/RESULTS.md">docs/RESULTS.md</a></dd>
+          </div>
+        </dl>
       </section>
 
-      <section class="band" aria-labelledby="words-heading">
-        <h2 id="words-heading">Words used here</h2>
-        <div class="band-body band-body-wide">
-          <dl class="glossary">
-            <div>
-              <dt>Packet</dt>
-              <dd>A small piece of data. Live audio is sent as a steady stream of them.</dd>
-            </div>
-            <div>
-              <dt>WebRTC</dt>
-              <dd>The technology built into browsers for live audio and video.</dd>
-            </div>
-            <div>
-              <dt>Failover</dt>
-              <dd>Moving work from a broken server to a healthy one.</dd>
-            </div>
-            <div>
-              <dt>Standby</dt>
-              <dd>A server or a connection that is ready but not in use yet.</dd>
-            </div>
-          </dl>
-        </div>
+      <section class="checked" id="checked" aria-labelledby="checked-title">
+        <h2 id="checked-title">14 checks, run against the real containers</h2>
+        <p class="section-note">
+          Last full run 24 December 2026: 14 of 14. <span class="key">Marked</span> ones break a real
+          part.
+        </p>
+        <ul class="checks">
+          <li>Two people hear each other</li>
+          <li>Leaving and joining again</li>
+          <li>A third person gets a clear error</li>
+          <li>Closing a tab frees the place</li>
+          <li>A refused microphone gets a clear error</li>
+          <li>Three calls land on three servers</li>
+          <li>A call gets a ready standby</li>
+          <li class="breaks">Server crashes: the standby takes over</li>
+          <li class="breaks">Server freezes: the browser switches first</li>
+          <li class="breaks">The standby dies: the call is not disturbed</li>
+          <li class="breaks">Server crashes, no standby: reconnects</li>
+          <li class="breaks">Server freezes, no standby: reconnects</li>
+          <li class="breaks">No server left: the call ends and says why</li>
+          <li class="breaks">Coordinator restarts: the call goes on</li>
+        </ul>
       </section>
 
-      <section class="band" aria-labelledby="source-heading">
-        <h2 id="source-heading">The code</h2>
-        <div class="band-body">
-          <p>Everything is written in the open, with the reasons for each choice written down next to the code.</p>
-          <p><a href="https://github.com/gativarshney/undrop">View Undrop on GitHub</a></p>
-        </div>
+      <section class="open" id="open" aria-labelledby="open-title">
+        <h2 id="open-title">Not built, not checked</h2>
+        <ul class="tags">
+          <li>The internet: every number is from one computer</li>
+          <li>A public server: prepared, not running</li>
+          <li>More than two people in a call</li>
+          <li>Video</li>
+          <li>Networks that block UDP</li>
+          <li>Browsers other than Chromium</li>
+          <li>What a person hears in the gap</li>
+        </ul>
       </section>
     </main>
 
-    <footer class="colophon">
-      <p>Made by Gati Varshney. Released under the MIT license.</p>
+    <footer class="foot">
+      <p>Built by <a href="https://gativarshney.github.io/">Gati Varshney</a></p>
+      <p><a href="https://github.com/gativarshney/undrop">github.com/gativarshney/undrop</a></p>
     </footer>
-  </div>
-</body>
+
+    <noscript><p class="noscript">This page draws the system at work, live or simulated, and needs JavaScript for that.</p></noscript>
+  </body>
 </html>

@@ -1221,3 +1221,68 @@ was rejected, and why. Newest entries are at the bottom of each section.
   With the count, the page draws a write only when one happened, and a
   write that failed does not show up. The count gives nothing away: it
   says how busy the system has been, not who is in it.
+
+### 2026-12-24: One picture of the system is the page
+
+- **Chosen:** the centre of the page is a drawing of every real part: the
+  two browsers, signaling, the coordinator, Redis and the three media
+  servers. The server carrying the call and the standby are marked, audio
+  moves along the path it really takes, and the button that kills a server
+  sits on that server. A part opens to one line on what it does, what it
+  is written in, and its state now.
+- **Rejected:** the earlier page, twelve sections of text with a small
+  drawing and a table of numbers. Also rejected: a drawing with fixed
+  animations next to a real call.
+- **Why:** the project is about what happens between the parts in a few
+  hundred milliseconds. That is hard to read about and easy to see. The
+  long explanations did not get lost, they are in `docs/`.
+
+### 2026-12-24: What the picture may draw
+
+- **Chosen:** the picture changes only when the system said so. A line has
+  the colour of what its media server does for the call. Bars move on it
+  only while the browser's own counters show packets there. A heartbeat is
+  drawn when the coordinator heard from that media server again. The length
+  of a silence is the one `Call` measured, and it stands on the line the
+  audio came back on.
+  A time in the list of steps that was only seen at the next question to
+  the coordinator says "about".
+- **Rejected:** drawing one bar for each packet received.
+- **Why:** the browser gives counters, not single packets. The bars are
+  drawn one for every 20 milliseconds, the length of one packet, while the
+  counters go up, and their height is the real loudness. So they show that
+  audio flows and how loud it is, not which packet arrived. The other
+  person's side is known only from audio arriving here and from what the
+  coordinator says.
+
+### 2026-12-24: The simulation plays the measured values, slower
+
+- **Chosen:** without a backend the same picture plays the four measured
+  cases: a crash and a freeze, with and without a standby. Each uses the
+  middle value from `docs/RESULTS.md`. The silence is played 5, 10 or 50
+  times slower, the shortest one the slowest, and everything around it 5
+  times slower. A label on the picture always says how much. Steps that
+  were never timed appear without a number.
+- **Rejected:** the earlier simulation, which had its own invented times.
+  Also rejected: playing it at real speed.
+- **Why:** 20 milliseconds is about one frame on a screen, nobody would
+  see it. Slower is honest as long as it is written on the picture.
+
+### 2026-12-24: Fonts come from npm and are served by the page itself
+
+- **Chosen:** Instrument Serif, Geist and Geist Mono as three npm
+  packages. The build copies four font files, 96 kB together, next to the
+  page. They are the page's only new dependencies, and none of it is code
+  that runs in the browser.
+- **Rejected:** loading them from a font service. Also rejected: a
+  framework, a drawing library or a bundler.
+- **Why:** a font service would see every visitor. The drawing is two
+  canvases and plain TypeScript, which one person can read.
+
+### 2026-12-24: Dark only
+
+- **Chosen:** one dark design, no light version.
+- **Rejected:** a switch between the two.
+- **Why:** the picture uses brightness to say what is alive. A light
+  version would need a second set of choices for every state, and it was
+  not worth the extra code now.

@@ -26,6 +26,9 @@ export interface Move {
   // The first part of that silence: until this browser knew that the old
   // media server was gone, because it was told or because it saw for itself.
   noticedMs: number | null;
+  // When that last packet over the old media server arrived, in
+  // milliseconds since 1970. Null like gapMs.
+  lastAudioAt: number | null;
 }
 
 export interface CallHandlers {
@@ -43,6 +46,11 @@ export interface CallHandlers {
   onPlaying(node: string | null): void;
   // A move is done and audio is arriving again.
   onMoved(move: Move): void;
+  // The other person came into the room or left it.
+  onOther(present: boolean): void;
+  // A message went up to signaling or came down from it. Only for the
+  // picture of the system, which shows them travelling.
+  onSignal(direction: "up" | "down", type: string): void;
   // The call is over. `problem` is set when it ended because of an error.
   onEnded(problem: string | null): void;
 }
@@ -68,7 +76,7 @@ const PACKET_MS = 20;
 const WATCH_MS = 20;
 // A connection whose newest packet is older than this counts as silent.
 // Five packets are missing by then.
-const SILENT_MS = 100;
+export const SILENT_MS = 100;
 // The browser hands out the same statistics for up to this long.
 const STATS_KEPT_MS = 50;
 
@@ -111,6 +119,11 @@ export class Call {
     private readonly handlers: CallHandlers,
   ) {}
 
+  // The audio this browser sends, for showing how loud it is.
+  sending(): MediaStream | null {
+    return this.localAudio;
+  }
+
   // The connection being played. Used by the stats panel and by the tests.
   peerConnection(): RTCPeerConnection | null {
     return this.playing?.connection ?? null;
@@ -127,6 +140,13 @@ export class Call {
 
   falseAlarms(): number {
     return this.falseAlarmCount;
+  }
+
+  // The audio counters of every connection, read now. Only for the picture
+  // of the system, which shows on which connections audio is moving.
+  async traffic(): Promise<{ node: string; arrival: Arrival }[]> {
+    const legs = [...this.legs.values()];
+    return Promise.all(legs.map(async (leg) => ({ node: leg.node, arrival: await leg.arrival() })));
   }
 
   // `warm` asks for a standby. It only counts for the first person in a room.
@@ -188,9 +208,11 @@ export class Call {
   }
 
   private async handle(message: ServerMessage): Promise<void> {
+    this.handlers.onSignal("down", message.type);
     switch (message.type) {
       case "joined":
         this.othersInRoom = message.others;
+        this.handlers.onOther(message.others > 0);
         this.primary = message.node;
         this.standby = message.standby;
         this.handlers.onJoined(message.room);
@@ -212,10 +234,12 @@ export class Call {
         return;
       case "peer-joined":
         this.othersInRoom = 1;
+        this.handlers.onOther(true);
         this.showStatus();
         return;
       case "peer-left":
         this.othersInRoom = 0;
+        this.handlers.onOther(false);
         this.showStatus();
         return;
       case "error":
@@ -390,7 +414,8 @@ export class Call {
     }
 
     this.moving = null;
-    const move: Move = { from: moving.from, to: leg.node, how: moving.how, gapMs, noticedMs };
+    const lastAudioAt = gapMs === null ? null : moving.silentSince;
+    const move: Move = { from: moving.from, to: leg.node, how: moving.how, gapMs, noticedMs, lastAudioAt };
     this.finishedMoves.push(move);
     this.handlers.onMoved(move);
     this.showStatus();
@@ -469,9 +494,10 @@ export class Call {
     return output.stream;
   }
 
-  private send(message: object): void {
+  private send(message: { type: string; [field: string]: unknown }): void {
     if (this.socket?.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify(message));
+      this.handlers.onSignal("up", message.type);
     }
   }
 
