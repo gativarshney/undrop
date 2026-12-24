@@ -58,3 +58,7 @@ CLAUDE.md
 # Test output
 test-results/
 playwright-report/
+
+# Packet captures
+*.pcap
+*.pcapng

@@ -410,3 +410,28 @@ was rejected, and why. Newest entries are at the bottom of each section.
 - **Why:** messages are handled one at a time from a queue. Without the check
   a message that was still waiting when a call ended could, in theory, be
   applied to the next call.
+
+### 2026-12-24: The full RTP rewrite stays, after testing two simpler versions
+
+- **Chosen:** keep rewriting SSRC, sequence number and timestamp.
+- **Tested and rejected:** (1) forwarding packets unchanged, (2) rewriting
+  only the SSRC. Each was built and run against the same five tests.
+- **What was seen:** unchanged forwarding passed all five tests. Chromium
+  accepts an SSRC it was not told about when the payload type is known, but
+  it treats a new sender as a new stream and its counters start again.
+  Rewriting only the SSRC failed one test with `SRTP protect error,
+  status=10`: a new sender's sequence number was lower than the last one
+  sent, and the encryption layer refused it as a repeat.
+- **Why keep the full rewrite:** it does not lean on one browser's tolerance,
+  the listener gets one unbroken stream, and later phases move a call from
+  one media server to another, where an unbroken stream matters more.
+
+### 2026-12-24: The connection does not depend on resolving the browser's `.local` name
+
+- **Chosen:** nothing is done to resolve or replace the browser's mDNS
+  candidate. The media server's own candidates are enough.
+- **What was seen:** in the container test the name cannot be resolved, and
+  the media server learns the browser's address from the first test packet
+  it receives. On Windows with Docker Desktop the name did resolve, and ICE
+  ended up on a direct path. In both cases the call formed.
+- **Why:** ICE only needs one side to be able to reach the other.

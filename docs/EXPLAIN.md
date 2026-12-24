@@ -1,0 +1,319 @@
+# From clicking Join to hearing audio
+
+This follows one person, Alice, from the moment she clicks Join until she
+hears Bob. For each step it says what happens, where the code is, and what
+would break without that step.
+
+The message formats are in [PROTOCOL.md](PROTOCOL.md). The packets can be
+watched with the method in [WIRESHARK.md](WIRESHARK.md).
+
+## The parts
+
+```
+ Alice's browser                                          Bob's browser
+      |  ^                                                    |  ^
+      |  |  WebSocket, JSON (setup messages)                  |  |
+      v  |                                                    v  |
+   web server (nginx)  ---->  signaling (Node)  <----  web server (nginx)
+                                   |  ^
+                                   |  |  WebSocket, JSON (the control link)
+                                   v  |
+      audio over UDP  ----->  media server (C++)  <-----  audio over UDP
+```
+
+There are two different roads. Setup messages travel over WebSockets through
+signaling. Audio travels over UDP, straight between each browser and the
+media server. The two browsers never talk to each other.
+
+## Step 1. Signaling: asking to join
+
+**What happens.** Alice clicks Join. The page opens her microphone, then
+opens a WebSocket to `/ws` and sends `{"type":"join","room":"demo"}`.
+
+Signaling checks the room name, checks that the room has fewer than two
+people, makes a new random ID for Alice, and answers `joined` with the name
+of the media server (`media-1`). It tells the media server
+`{"type":"join","room":"demo","peer":"<id>"}` over the control link.
+
+**Where.**
+
+- Page: the submit handler in `client/src/main.ts` calls `Call.join()` in
+  `client/src/call.ts`. The microphone is opened in `openMicrophone()`.
+- Web server: `client/nginx.conf` passes `/ws` on to signaling.
+- Signaling: `handleBrowserMessage()` and `join()` in
+  `signaling/src/server.ts`. The media server is chosen in
+  `pickMediaServer()`. The message leaves through `MediaLink.send()` in
+  `signaling/src/media-link.ts`.
+- Media server: `ControlLink::accept()` in
+  `media-server/src/control_link.cpp` receives it and calls
+  `MediaServer::handle()`, which calls `MediaServer::join()` in
+  `media-server/src/media_server.cpp`.
+
+**Why it exists.** WebRTC can carry audio, but two machines cannot start a
+WebRTC connection without first swapping some text: what they can send, where
+they can be reached, and a fingerprint for the encryption. WebRTC does not
+say how to swap it. Signaling is that missing piece. Without it the browser
+and the media server would know nothing about each other.
+
+**Why the browser does not talk to the media server directly.** Later there
+will be several media servers and a coordinator that picks one. If browsers
+only ever talk to signaling, that choice can be made, and changed, in one
+place.
+
+## Step 2. The SDP offer and answer
+
+**What happens.** The media server creates a connection object for Alice and
+writes an **offer**. An offer is a block of text in a format called SDP. The
+important lines of a real one:
+
+```
+m=audio 40000 UDP/TLS/RTP/SAVPF 111        one audio stream, payload type 111
+a=mid:audio                                its name
+a=sendrecv                                 it both sends and receives
+a=rtpmap:111 opus/48000/2                  111 means Opus
+a=fmtp:111 minptime=10;useinbandfec=1      settings for the Opus encoder
+a=ssrc:3178879969 cname:undrop             "my packets to you will carry this SSRC"
+a=ice-ufrag:PXk8                           ICE username   (used in step 3)
+a=ice-pwd:pZKSoN2z...                      ICE password   (used in step 3)
+a=fingerprint:sha-256 2F:76:DC:...         hash of my certificate (used in step 4)
+a=setup:actpass                            I can be DTLS client or server
+```
+
+The offer goes media server -> signaling -> Alice's browser. The browser
+reads it, attaches the microphone to the audio line, and writes an
+**answer**: the same kind of text with its own ICE username and password,
+its own fingerprint, `a=setup:active` (it will start the DTLS handshake), and
+the SSRC it will send with. The answer goes back the same way.
+
+**Where.**
+
+- Media server: `MediaServer::createPeer()` builds the connection and the
+  audio line. `setLocalDescription()` at the end of `MediaServer::join()`
+  makes the offer, and the `onLocalDescription` callback in `createPeer()`
+  sends it. The answer is applied in `MediaServer::answer()`.
+- Signaling: `handleMediaEvent()` passes the offer to the browser.
+  `relayToMedia()` passes the answer back.
+- Page: `Call.acceptOffer()` in `client/src/call.ts`.
+
+**Why it exists.** The two sides must agree before the first packet: which
+codec, which payload type number means that codec, and how to recognise each
+other's packets. Without the offer and answer, a packet with "payload type
+111" would be meaningless bytes.
+
+**Why the server makes the offer.** Whoever offers picks the numbers. The
+server gives every browser the same offer, so every browser uses payload type
+111 for Opus and no extra header fields. That is what lets a packet from
+Alice be passed to Bob without changing its contents.
+
+## Step 3. ICE: finding a path
+
+**What happens.** Each side tells the other where it might be reachable.
+Each such address is a **candidate**. Then both sides send small test
+packets (STUN binding requests) to the other's candidates. A pair of
+addresses that gets an answer is a working path.
+
+The media server gives two candidates, both with UDP port 40000:
+
+- `172.18.0.2`, the container's own address. Only reachable inside Docker.
+- `127.0.0.1`, added on purpose. Docker publishes port 40000 there, so a
+  browser on the host can reach it.
+
+The browser tries both and uses what works.
+
+**What the browser sends, and the mDNS finding.** Chromium does not put its
+real local address in its candidate. For privacy it sends a random name:
+
+```
+candidate:502414417 1 udp 2113937151 4783f614-e89a-426e-a771-c265fe7e3900.local 50816 typ host
+```
+
+A `.local` name can only be looked up on the local network (the system is
+called mDNS). What happened was checked in both setups, and it differs:
+
+- **Test browser in a container.** The media server cannot look the name up.
+  The connection still forms, because ICE does not need the name: the
+  browser sends its test packet to `172.18.0.2:40000`, the media server sees
+  where that packet came from, and uses that address. An address learned this
+  way is called a **peer reflexive** candidate. The media server's log shows
+  the path it ended up with, for example
+  `path was local 172.18.0.2:40000 to remote 172.18.0.4:44335`.
+- **Browser on Windows, with Docker Desktop.** Here the lookup worked.
+  Running `getent hosts <name>.local` inside the media server container
+  returned the PC's own network address. So the media server could also send
+  its test packets straight to the browser. A packet capture shows both
+  paths: the first test packets and the DTLS handshake go through
+  `127.0.0.1:40000`, and a moment later the audio moves to the direct path.
+  Both paths worked. The call does not depend on the lookup: the path through
+  `127.0.0.1` was already working before the second one was found.
+
+This was seen on one machine. On another setup the lookup may fail, and then
+the first case applies.
+
+**Where.**
+
+- Media server: the port and the shared-port setting are at the top of
+  `MediaServer::createPeer()`. The extra `127.0.0.1` candidate is sent in the
+  `onLocalDescription` callback. The library's own candidates are sent in
+  `onLocalCandidate`. Candidates from the browser arrive in
+  `MediaServer::candidate()`. The addresses come from `ADVERTISED_IPS`, read
+  in `media-server/src/config.cpp`.
+- Page: `onicecandidate` in `Call.acceptOffer()` sends the browser's
+  candidates. `Call.addCandidate()` applies the server's.
+
+**Why it exists.** A machine often does not know which of its addresses the
+other side can reach. A container knows only its container address. ICE
+solves that by trying. Without ICE the browser would send audio to
+`172.18.0.2`, which does not exist from Windows, and nothing would arrive.
+
+**Why one port.** All calls share UDP port 40000. Every STUN test packet
+carries the two ICE usernames from the SDP, and the library uses them to
+sort packets into the right connection. One port means Docker can publish
+it before any call exists.
+
+## Step 4. DTLS: agreeing on keys
+
+**What happens.** Over the path that ICE found, the two sides do a DTLS
+handshake. DTLS is the same idea as the lock in `https`, made to work over
+UDP. Each side shows a certificate. Each side checks that the certificate's
+hash equals the `a=fingerprint` line it received in the SDP. Then both
+compute the same secret keys without ever sending them.
+
+In a capture the handshake is four steps: Client Hello, Server Hello with
+the certificate, the client's certificate and key exchange, and Finished.
+The browser is the client.
+
+**Where.** Entirely inside libdatachannel and the browser. No code in this
+repository takes part. The only link to our code is the fingerprint line,
+which travelled in the SDP through signaling in step 2.
+
+**Why it exists.** Two reasons. Without keys, anyone on the path could
+listen. And without the fingerprint check, anyone on the path could pretend
+to be the media server. The fingerprint came over the signaling road and the
+certificate comes over the audio road, so an attacker would have to control
+both.
+
+## Step 5. SRTP: encrypted audio packets
+
+**What happens.** Alice's browser now sends an audio packet every 20
+milliseconds. Each one is an RTP packet: a 12 byte header and about 80 bytes
+of Opus audio. Before sending, the audio part is encrypted and a signature
+is added, using the keys from step 4. That is SRTP. The header stays
+readable.
+
+When a packet reaches the media server, the library checks the signature and
+decrypts it. Our code receives a plain RTP packet.
+
+Beside the audio run small report packets (RTCP), encrypted the same way.
+When Alice's browser sends a sender report, the media server answers with a
+receiver report. That answer is what lets the browser show a round trip time.
+
+**Where.** Encryption and decryption are inside libdatachannel. The report
+handling is the `RtcpReceivingSession` attached to the track in
+`MediaServer::createPeer()`.
+
+**Why it exists.** Without SRTP the audio would cross the network as plain
+Opus that anyone could record and play. Browsers refuse to do WebRTC without
+it.
+
+**Note.** The media server decrypts every packet and encrypts it again for
+the other person. The call is encrypted on each hop, not from end to end.
+The media server could listen. Every media server of this kind works like
+that.
+
+## Step 6. RTP forwarding
+
+**What happens.** This is the part of the media server that this project
+wrote. For each decrypted packet from Alice:
+
+1. Find the room, and in it the other person (Bob).
+2. If Bob's connection is not ready yet, drop the packet.
+3. Rewrite three fields in the packet's header (see below).
+4. Hand the packet to Bob's connection. The library encrypts it with Bob's
+   keys and sends it.
+
+The Opus audio inside is never decoded or changed.
+
+**Where.**
+
+- The track's `onMessage` callback in `MediaServer::createPeer()` calls
+  `Room::forward()` in `media-server/src/room.cpp`.
+- The rewriting is `RtpRewriter::rewrite()` in
+  `media-server/src/rtp_rewriter.hpp`, with a unit test in
+  `media-server/tests/rtp_rewriter_test.cpp`.
+
+**What is rewritten, and the finding about SSRC and payload type.**
+
+Every RTP packet carries an **SSRC** (a number that names its stream), a
+**sequence number** and a **timestamp**. Alice's browser picks its own SSRC
+and random starting numbers. Bob's browser was told in its offer to expect
+one particular SSRC from the server.
+
+Three versions of the forwarding code were run against the same five tests:
+
+| What the server did | Result |
+|---|---|
+| Forwarded packets completely unchanged | All 5 tests passed |
+| Rewrote only the SSRC | 1 test failed. The log filled with `SRTP protect error, status=10` |
+| Rewrote SSRC, sequence number and timestamp (the code in the repository) | All 5 tests passed |
+
+What this shows:
+
+- **Payload type** needs no change. The server offered 111 to both browsers,
+  so both use 111.
+- **Chromium accepts an SSRC it was not told about**, as long as the payload
+  type is one it knows. So forwarding unchanged works in this test. But when
+  the sender changed (one person left and another joined), the listening
+  browser's packet counter started again from zero: it treated the audio as
+  a brand new stream. This depends on how one browser behaves.
+- **Rewriting only the SSRC is the dangerous middle.** The new sender starts
+  its sequence numbers somewhere random. If that is lower than the last
+  number already sent under the same SSRC, the encryption layer sees what
+  looks like an old packet being sent again and refuses it. That is the
+  `status=10` error. It failed in one test and not another only because the
+  starting numbers are random.
+- **Rewriting all three** gives the listener one stream that continues
+  without a jump, whoever is sending. In the test, the listener's counter
+  kept counting across the change of sender.
+
+The full rewrite is kept because it does not depend on a browser's
+tolerance, and because later phases move a call between media servers, where
+one continuous stream matters even more.
+
+**Why it exists.** This step is the media server's whole job. Without it
+each browser would send audio that nobody receives.
+
+## Step 7. Playing it
+
+**What happens.** Bob's browser receives the packets, checks and decrypts
+them, puts them in the right order using the sequence numbers, decodes the
+Opus, and plays it through an `<audio>` element. The stats panel reads the
+browser's own counters once a second.
+
+**Where.** `ontrack` in `Call.acceptOffer()` hands the stream to the page.
+`onRemoteAudio` in `client/src/main.ts` plays it. `readAudioStats()` in
+`client/src/stats.ts` reads the numbers.
+
+## Leaving
+
+Pressing Leave, closing the tab, reloading, or losing the network all end the
+same way: the WebSocket to signaling closes, and `leave()` in
+`signaling/src/server.ts` runs. It removes the person from the room, tells
+the other person (`peer-left`), and tells the media server, where
+`MediaServer::leave()` closes that connection. A browser that vanishes
+without closing anything is found by a ping every 20 seconds.
+
+The media server never removes anyone by itself. It is told. That keeps one
+place in charge of who is in a call.
+
+## What RTCP does and does not do here
+
+- The media server answers each browser's sender reports with receiver
+  reports. So a browser knows the round trip time to the media server and
+  how many of its packets arrived there.
+- Receiver reports from a listening browser are read by the library and
+  dropped. Nothing acts on them.
+- Sender reports are not passed from one browser to the other. The listening
+  browser therefore has no `remote-outbound-rtp` statistics. Audio plays
+  without them.
+- The numbers in the stats panel (packets received, packets lost, jitter)
+  are measured by the browser itself from the packets it gets, so they work.
