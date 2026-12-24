@@ -1,5 +1,10 @@
 # Looking at a call's packets
 
+> There are three media servers. This guide watches `media-1`, which carries
+> the first call on an idle system, on its UDP port 40001. For `media-2` or
+> `media-3`, use `undrop-media-2-1` with port 40002, or `undrop-media-3-1`
+> with port 40003.
+
 This shows how to record the packets of one call and what to look for.
 Everything described here was seen in a real capture of this project on
 Windows 11 with Docker Desktop, on 24 December 2026. Addresses and port
@@ -8,7 +13,7 @@ numbers will be different on your machine.
 ## Why not just capture on a network card
 
 The browser and the media server are on the same computer. The audio goes
-from the browser to `127.0.0.1:40000`, into Docker's virtual network, and to
+from the browser to `127.0.0.1:40001`, into Docker's virtual network, and to
 the container. It never touches the Wi-Fi or Ethernet card, so a normal
 Wireshark capture on that card shows nothing.
 
@@ -22,15 +27,15 @@ Start the system (`docker compose up --build`). Then, in PowerShell, in any
 folder where you want the capture file:
 
 ```
-docker run --rm --net container:undrop-media-server-1 -v "${PWD}:/out" alpine:3.22 sh -c "apk add -q tcpdump && timeout 45 tcpdump -ni eth0 -w /out/call.pcap udp port 40000"
+docker run --rm --net container:undrop-media-1-1 -v "${PWD}:/out" alpine:3.22 sh -c "apk add -q tcpdump && timeout 45 tcpdump -ni eth0 -w /out/call.pcap udp port 40001"
 ```
 
 What this does:
 
-- `--net container:undrop-media-server-1` starts a small helper container
+- `--net container:undrop-media-1-1` starts a small helper container
   that shares the media server's network. It sees every packet the media
   server sends and receives.
-- `tcpdump ... udp port 40000` records only the media port.
+- `tcpdump ... udp port 40001` records only the media port.
 - `timeout 45` stops after 45 seconds and leaves `call.pcap` in your folder.
 
 While it runs, open `http://localhost:8080` in two tabs, join the same room
@@ -43,7 +48,7 @@ STUN, DTLS and RTCP. The audio packets are shown only as "UDP", because
 Wireshark cannot know that they are RTP.
 
 To see them as RTP: right-click one of the UDP packets, choose
-**Decode As...**, and set the port 40000 to **RTP**.
+**Decode As...**, and set the port 40001 to **RTP**.
 
 Useful display filters:
 
@@ -63,11 +68,11 @@ Useful display filters:
 172.18.0.1 -> 172.18.0.2   STUN  Binding Request user: FUHh:K77Q
 172.18.0.2 -> 172.18.0.1   STUN  Binding Success Response XOR-MAPPED-ADDRESS: 172.18.0.1:57992
 172.18.0.2 -> 172.18.0.1   STUN  Binding Request user: K77Q:FUHh
-172.18.0.1 -> 172.18.0.2   STUN  Binding Success Response XOR-MAPPED-ADDRESS: 127.0.0.1:40000
+172.18.0.1 -> 172.18.0.2   STUN  Binding Success Response XOR-MAPPED-ADDRESS: 127.0.0.1:40001
 ```
 
 - `172.18.0.2` is the media server's container. `172.18.0.1` is Docker's
-  gateway: it is how packets that the browser sent to `127.0.0.1:40000`
+  gateway: it is how packets that the browser sent to `127.0.0.1:40001`
   appear inside the container.
 - `user: FUHh:K77Q` is the two ICE usernames from the SDP, joined. The media
   server uses this to know which call a packet on the shared port belongs to.

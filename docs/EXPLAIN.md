@@ -10,40 +10,61 @@ watched with the method in [WIRESHARK.md](WIRESHARK.md).
 ## The parts
 
 ```
- Alice's browser                                          Bob's browser
-      |  ^                                                    |  ^
-      |  |  WebSocket, JSON (setup messages)                  |  |
-      v  |                                                    v  |
+ Alice's browser                                             Bob's browser
+      |  ^                                                       |  ^
+      |  |  WebSocket, JSON (setup messages)                     |  |
+      v  |                                                       v  |
    web server (nginx)  ---->  signaling (Node)  <----  web server (nginx)
                                    |  ^
-                                   |  |  WebSocket, JSON (the control link)
+                                   |  |  WebSocket, JSON
                                    v  |
-      audio over UDP  ----->  media server (C++)  <-----  audio over UDP
+                              coordinator (Node)  <---->  Redis
+                               |  ^
+                               |  |  WebSocket, JSON (the control link), one per media server
+                               v  |
+   audio over UDP  ---->  media-1   media-2   media-3  (C++)  <----  audio over UDP
 ```
 
-There are two different roads. Setup messages travel over WebSockets through
-signaling. Audio travels over UDP, straight between each browser and the
-media server. The two browsers never talk to each other.
+There are two different roads. Setup messages travel over WebSockets,
+through signaling and the coordinator. Audio travels over UDP, straight
+between each browser and one media server. The two browsers never talk to
+each other, and audio never passes through signaling or the coordinator.
+
+Each part has one job:
+
+- **Signaling** is the door for browsers. It keeps their WebSockets and
+  passes messages on. It decides nothing.
+- **The coordinator** decides who is in which room and which media server
+  carries it, and writes that to Redis.
+- **A media server** carries the audio of the calls it is given.
 
 ## Step 1. Signaling: asking to join
 
 **What happens.** Alice clicks Join. The page opens her microphone, then
 opens a WebSocket to `/ws` and sends `{"type":"join","room":"demo"}`.
 
-Signaling checks the room name, checks that the room has fewer than two
-people, makes a new random ID for Alice, and answers `joined` with the name
-of the media server (`media-1`). It tells the media server
-`{"type":"join","room":"demo","peer":"<id>"}` over the control link.
+Signaling checks the room name, makes a new random ID for Alice, and passes
+the request to the coordinator. The coordinator checks that the room has
+fewer than two people and picks a media server: the one Bob is already on,
+or for a new room the one with the fewest calls. It writes the room to
+Redis, answers `joined` with the name of the media server (`media-1`), and
+tells that media server `{"type":"join","room":"demo","peer":"<id>"}` over
+the control link.
 
 **Where.**
 
-- Page: the submit handler in `client/src/main.ts` calls `Call.join()` in
-  `client/src/call.ts`. The microphone is opened in `openMicrophone()`.
-- Web server: `client/nginx.conf` passes `/ws` on to signaling.
+- Page: the submit handler in `site/src/main.ts` calls `Call.join()` in
+  `site/src/call.ts`. The microphone is opened in `openMicrophone()`.
+- Web server: `site/nginx.conf` passes `/ws` on to signaling.
 - Signaling: `handleBrowserMessage()` and `join()` in
-  `signaling/src/server.ts`. The media server is chosen in
-  `pickMediaServer()`. The message leaves through `MediaLink.send()` in
-  `signaling/src/media-link.ts`.
+  `signaling/src/server.ts`. The request leaves through
+  `CoordinatorLink.send()` in `signaling/src/coordinator-link.ts`.
+- Coordinator: `handleSignaling()` in `coordinator/src/server.ts` puts the
+  request in the queue. `Coordinator.join()` in
+  `coordinator/src/coordinator.ts` decides, with `pickNode()` for a new
+  room. `RedisStore.save()` in `coordinator/src/store.ts` writes the room.
+  The message to the media server leaves through `MediaNode.send()` in
+  `coordinator/src/media-node.ts`.
 - Media server: `ControlLink::accept()` in
   `media-server/src/control_link.cpp` receives it and calls
   `MediaServer::handle()`, which calls `MediaServer::join()` in
@@ -55,10 +76,15 @@ they can be reached, and a fingerprint for the encryption. WebRTC does not
 say how to swap it. Signaling is that missing piece. Without it the browser
 and the media server would know nothing about each other.
 
-**Why the browser does not talk to the media server directly.** Later there
-will be several media servers and a coordinator that picks one. If browsers
-only ever talk to signaling, that choice can be made, and changed, in one
-place.
+**Why the browser does not talk to the media server directly.** There are
+several media servers, and the coordinator picks one. Because browsers only
+ever talk to signaling, that choice is made, and can later be changed, in
+one place.
+
+**Why the room is written to Redis before anyone is told.** If the
+coordinator crashed right after telling Alice she is in, a new coordinator
+would know nothing about her call. Written first, the call is on record
+before it exists anywhere else.
 
 ## Step 2. The SDP offer and answer
 
@@ -67,7 +93,7 @@ writes an **offer**. An offer is a block of text in a format called SDP. The
 important lines of a real one:
 
 ```
-m=audio 40000 UDP/TLS/RTP/SAVPF 111        one audio stream, payload type 111
+m=audio 40001 UDP/TLS/RTP/SAVPF 111        one audio stream, payload type 111
 a=mid:audio                                its name
 a=sendrecv                                 it both sends and receives
 a=rtpmap:111 opus/48000/2                  111 means Opus
@@ -91,9 +117,13 @@ the SSRC it will send with. The answer goes back the same way.
   audio line. `setLocalDescription()` at the end of `MediaServer::join()`
   makes the offer, and the `onLocalDescription` callback in `createPeer()`
   sends it. The answer is applied in `MediaServer::answer()`.
-- Signaling: `handleMediaEvent()` passes the offer to the browser.
-  `relayToMedia()` passes the answer back.
-- Page: `Call.acceptOffer()` in `client/src/call.ts`.
+- Coordinator: `Coordinator.nodeEvent()` adds the name of the media server
+  to the offer and hands it to signaling for Alice. `Coordinator.answer()`
+  passes her answer to that same media server.
+- Signaling: `handleCoordinatorMessage()` gives the offer to the browser,
+  and `relay()` passes the answer on. The answer carries the media server's
+  name, so it reaches the one that made the offer.
+- Page: `Call.acceptOffer()` in `site/src/call.ts`.
 
 **Why it exists.** The two sides must agree before the first packet: which
 codec, which payload type number means that codec, and how to recognise each
@@ -112,10 +142,10 @@ Each such address is a **candidate**. Then both sides send small test
 packets (STUN binding requests) to the other's candidates. A pair of
 addresses that gets an answer is a working path.
 
-The media server gives two candidates, both with UDP port 40000:
+The media server gives two candidates, both with its own UDP port (40001 for `media-1`, used in the examples here):
 
 - `172.18.0.2`, the container's own address. Only reachable inside Docker.
-- `127.0.0.1`, added on purpose. Docker publishes port 40000 there, so a
+- `127.0.0.1`, added on purpose. Docker publishes port 40001 there, so a
   browser on the host can reach it.
 
 The browser tries both and uses what works.
@@ -132,17 +162,17 @@ called mDNS). What happened was checked in both setups, and it differs:
 
 - **Test browser in a container.** The media server cannot look the name up.
   The connection still forms, because ICE does not need the name: the
-  browser sends its test packet to `172.18.0.2:40000`, the media server sees
+  browser sends its test packet to `172.18.0.2:40001`, the media server sees
   where that packet came from, and uses that address. An address learned this
   way is called a **peer reflexive** candidate. The media server's log shows
   the path it ended up with, for example
-  `path was local 172.18.0.2:40000 to remote 172.18.0.4:44335`.
+  `path was local 172.18.0.2:40001 to remote 172.18.0.4:44335`.
 - **Browser on Windows, with Docker Desktop.** Here the lookup worked.
   Running `getent hosts <name>.local` inside the media server container
   returned the PC's own network address. So the media server could also send
   its test packets straight to the browser. A packet capture shows both
   paths: the first test packets and the DTLS handshake go through
-  `127.0.0.1:40000`, and a moment later the audio moves to the direct path.
+  `127.0.0.1:40001`, and a moment later the audio moves to the direct path.
   Both paths worked. The call does not depend on the lookup: the path through
   `127.0.0.1` was already working before the second one was found.
 
@@ -165,7 +195,7 @@ other side can reach. A container knows only its container address. ICE
 solves that by trying. Without ICE the browser would send audio to
 `172.18.0.2`, which does not exist from Windows, and nothing would arrive.
 
-**Why one port.** All calls share UDP port 40000. Every STUN test packet
+**Why one port.** All calls on one media server share its one UDP port. Every STUN test packet
 carries the two ICE usernames from the SDP, and the library uses them to
 sort packets into the right connection. One port means Docker can publish
 it before any call exists.
@@ -290,20 +320,79 @@ Opus, and plays it through an `<audio>` element. The stats panel reads the
 browser's own counters once a second.
 
 **Where.** `ontrack` in `Call.acceptOffer()` hands the stream to the page.
-`onRemoteAudio` in `client/src/main.ts` plays it. `readAudioStats()` in
-`client/src/stats.ts` reads the numbers.
+`onRemoteAudio` in `site/src/main.ts` plays it. `readAudioStats()` in
+`site/src/stats.ts` reads the numbers.
 
 ## Leaving
 
 Pressing Leave, closing the tab, reloading, or losing the network all end the
 same way: the WebSocket to signaling closes, and `leave()` in
-`signaling/src/server.ts` runs. It removes the person from the room, tells
+`signaling/src/server.ts` runs. It tells the coordinator, where
+`Coordinator.leave()` removes the person from the room, updates Redis, tells
 the other person (`peer-left`), and tells the media server, where
-`MediaServer::leave()` closes that connection. A browser that vanishes
-without closing anything is found by a ping every 20 seconds.
+`MediaServer::leave()` closes that connection. When the last person leaves,
+the room is removed from Redis. A browser that vanishes without closing
+anything is found by a ping every 20 seconds.
 
 The media server never removes anyone by itself. It is told. That keeps one
 place in charge of who is in a call.
+
+## Which media server carries a call
+
+There are three media servers, `media-1`, `media-2` and `media-3`. They run
+the same program and differ only in name and UDP port (40001, 40002, 40003).
+
+A new room goes to the running media server with the fewest rooms. When
+several are equal, the first one in the list wins, so on an idle system the
+first room goes to `media-1`, the second to `media-2`, the third to
+`media-3`. The second person in a room always goes where the first one is,
+because a media server can only pass audio between people it holds itself.
+
+The code is `pickNode()` in `coordinator/src/coordinator.ts`.
+
+## What is in Redis
+
+One entry per running call, written by the coordinator:
+
+```
+undrop:room:demo   {"name":"demo","primary":"media-1","peers":["<alice>","<bob>"]}
+undrop:rooms       the set of all room names
+```
+
+You can look while a call is running:
+
+```
+docker compose exec redis redis-cli smembers undrop:rooms
+docker compose exec redis redis-cli get undrop:room:demo
+```
+
+**Why it exists.** The coordinator keeps the same facts in its own memory,
+and reads Redis only when it starts. Redis is what makes a start after a
+crash different from a first start: the new coordinator knows every call
+the old one placed.
+
+## When something stops
+
+**The coordinator stops.** Calls keep running, because audio does not pass
+through it. Nobody can join or leave until it is back. When it starts again
+it reads the rooms from Redis. Signaling and every media server then connect
+to it and each sends a `hello` that lists the peers it really holds. The
+coordinator compares the lists with what Redis said and repairs the
+differences, for example a person who closed their tab in the meantime.
+This is `Coordinator.signalingHello()` and `Coordinator.nodeHello()`.
+
+**A media server stops.** The operating system closes its control link, so
+the coordinator knows at once (`MediaNode` calls `Coordinator.nodeDown()`).
+The calls on that media server end, and the people in them are told why.
+Calls on the other two are not touched. People can join again straight
+away and are placed on a media server that is running.
+
+Moving the call to another media server by itself, without hanging up, is
+the next phase and is not built yet.
+
+**A media server is left without a coordinator.** It keeps its calls for 30
+seconds and then drops them. With no coordinator, nobody could ever tell it
+that a call has ended.
 
 ## What RTCP does and does not do here
 

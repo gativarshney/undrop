@@ -5,8 +5,9 @@
 // controls. Without one it keeps showing the simulation, which is the default
 // in the HTML and is marked there as a simulation.
 
-import { findBackend } from "./backend.js";
+import { findBackend, stateUrl } from "./backend.js";
 import { Call, type AudioSource } from "./call.js";
+import { copyDrawing, ServerMap } from "./servers.js";
 import { readAudioStats } from "./stats.js";
 
 // A handle for the automated test and for the browser console.
@@ -43,6 +44,17 @@ function startLive(backend: string): void {
 
   let muted = false;
   let statsTimer: number | undefined;
+  // The room this tab is in, or null. The server map asks for it.
+  let currentRoom: string | null = null;
+
+  const liveServers = element<HTMLElement>("live-servers");
+  copyDrawing(element<HTMLElement>("failover"), liveServers);
+  const serverMap = new ServerMap(
+    liveServers,
+    element<HTMLElement>("server-list"),
+    stateUrl(backend),
+    () => currentRoom,
+  );
 
   const call = new Call(backend, {
     onStatus(text) {
@@ -50,6 +62,8 @@ function startLive(backend: string): void {
     },
     onJoined(room, node) {
       nodeValue.textContent = node;
+      currentRoom = room;
+      void serverMap.refresh();
       statusLine.textContent = `Joined room "${room}". Setting up audio.`;
       setInCall(true);
       statsTimer = window.setInterval(showStats, 1000);
@@ -64,6 +78,8 @@ function startLive(backend: string): void {
       window.clearInterval(statsTimer);
       statsTimer = undefined;
       remoteAudio.srcObject = null;
+      currentRoom = null;
+      void serverMap.refresh();
       setInCall(false);
       statusLine.textContent = problem ?? "You left the room.";
     },
@@ -129,6 +145,7 @@ function startLive(backend: string): void {
 
   window.undrop = { peerConnection: () => call.peerConnection() };
   setInCall(false);
+  serverMap.start();
 }
 
 const backend = findBackend();

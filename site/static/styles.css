@@ -127,8 +127,33 @@ ol {
 }
 
 #live .stage-grid {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: start;
+}
+
+/* The media servers as text, under their drawing. */
+.servers {
+  margin-top: 1.5rem;
+}
+
+.servers dd {
+  font-size: 1.0625rem;
+}
+
+.servers dt {
+  font-family: var(--display);
+  color: var(--text);
+}
+
+.stale-note {
+  display: none;
+}
+
+.servers[data-stale] + .stale-note {
+  display: block;
+}
+
+#live .numbers-heading {
+  margin-top: 2.25rem;
 }
 
 .failover-diagram {
@@ -839,9 +864,13 @@ a:focus-visible {
 }
 
 @media (max-width: 54rem) {
-  .stage-grid,
-  #live .stage-grid {
+  .stage-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* On a narrow screen the Join button comes before the drawing. */
+  #live .console {
+    order: -1;
   }
 
   .console-status {

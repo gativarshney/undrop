@@ -22,7 +22,7 @@
     <header class="masthead">
       <h1 class="wordmark">Undrop</h1>
       <p class="tagline">Calls that don't drop when the server does.</p>
-      <p class="lead">Undrop is a small voice-calling system. The goal: if the server carrying your call crashes, another server takes over and you keep talking. Today two people can talk through it. The takeover is being built next.</p>
+      <p class="lead">Undrop is a small voice-calling system. The goal: if the server carrying your call crashes, another server takes over and you keep talking. Today two people can talk through it, and calls are spread over three servers. The takeover is being built next.</p>
     </header>
 
     <main>
@@ -30,7 +30,18 @@
       <section class="stage" id="live" aria-labelledby="live-heading" hidden>
         <h2 class="mode" id="live-heading">Live. This page is connected to a running Undrop system at <span id="backend-host"></span></h2>
         <div class="stage-grid">
-          <div>
+          <!-- js/servers.ts puts the drawing of the three media servers here. -->
+          <figure class="failover" id="live-servers">
+            <div class="failover-ends" aria-hidden="true">
+              <span>You</span>
+              <span>Media servers</span>
+              <span>The other person</span>
+            </div>
+            <dl class="numbers servers" id="server-list" aria-label="Media servers"></dl>
+            <p class="console-note stale-note">The coordinator is not answering right now. Calls do not depend on it and keep running.</p>
+          </figure>
+
+          <div class="console">
             <form id="join-form" class="call-form">
               <label for="room">Room name</label>
               <div class="call-row">
@@ -43,8 +54,7 @@
             </form>
             <p id="status" class="console-status" role="status" aria-live="polite">Not in a room.</p>
             <p class="console-note">To try it alone, open this page in two tabs, use the same room name in both, and join. Wear headphones, or the two tabs will echo.</p>
-          </div>
-          <div>
+
             <h3 class="numbers-heading" id="numbers-heading">Live audio numbers</h3>
             <dl class="numbers" aria-labelledby="numbers-heading">
               <div><dt>Media server</dt><dd id="node">none</dd></div>
@@ -120,26 +130,30 @@
       <section class="band" id="today" aria-labelledby="today-heading">
         <h2 id="today-heading">What it does today</h2>
         <div class="band-body">
-          <p>Two people open the page, type the same room name, and talk. Each person's voice goes to Undrop's own media server, which passes it on to the other person.</p>
-          <p>You can mute, leave and come back. While you talk, the page shows live numbers from the browser, so you can see that audio is really arriving and not just hope.</p>
-          <p>There is one media server so far. If it stops, the call ends. Changing that is the whole point of the project, and it is the next thing to build.</p>
+          <p>Two people open the page, type the same room name, and talk. Each person's voice goes to one of Undrop's own media servers, which passes it on to the other person.</p>
+          <p>There are three media servers. A fourth program, the coordinator, decides which one carries each new call and always picks the least busy. It writes down where every call is, in a small database called Redis.</p>
+          <p>Because of that note, the coordinator can crash and start again in the middle of a call. Nobody in the call notices, and the new coordinator knows every call the old one placed.</p>
+          <p>If a media server stops, the calls on it still end. The people are told why and can call again at once, on a server that is running. Calls on the other servers are not disturbed. Moving a call by itself, without hanging up, is the next thing to build.</p>
         </div>
       </section>
 
       <section class="band" id="checked" aria-labelledby="checked-heading">
         <h2 id="checked-heading">How it was checked</h2>
         <div class="band-body band-body-wide">
-          <p class="band-intro">A test program opens real browsers, gives each one a fake microphone that beeps, and puts them in a room. Then it reads each browser's own counters. Nobody has to listen.</p>
+          <p class="band-intro">A test program opens real browsers, gives each one a fake microphone that beeps, and puts them in rooms. Then it reads each browser's own counters. For the last three checks it stops real parts of the system while people are talking.</p>
           <ul class="checks">
             <li>Two people hear each other for 10 seconds. Sound must arrive in every single second, and it must not be silence.</li>
             <li>One person leaves and comes back. While alone, the other hears nothing. After the return, sound flows again.</li>
             <li>A third person is turned away with a clear message, and the two in the room are not disturbed.</li>
             <li>Someone closes the tab without leaving. Their place is freed for the next person.</li>
             <li>Someone refuses the microphone. The page says so and can be used again.</li>
+            <li>Three calls at once land on three different media servers, and sound flows through all three.</li>
+            <li>The coordinator is killed and started again during a call. Sound arrives in every second of it, and the new coordinator still knows the call.</li>
+            <li>A media server is killed during two calls. The two people on it are told and can call again on another server. The call on the other server never stops.</li>
           </ul>
-          <p class="proof">Last full run: 24 December 2026. All 5 checks passed, 3 times in a row. Before each run everything was wiped and started fresh.</p>
-          <p class="caveat">It was also tried by hand in a normal browser on Windows, with a test tone. It has not been tried yet with two real people and real microphones. Only the Chromium browser was tested.</p>
-          <p><a href="https://github.com/gativarshney/undrop/blob/main/tests/call.spec.ts">Read the test on GitHub</a></p>
+          <p class="proof">Last full run: 24 December 2026. All 8 checks passed, 3 times in a row. Before each run everything was wiped and started fresh.</p>
+          <p class="caveat">The check that kills the coordinator found a real fault the first time it ran: two of the three media servers crashed with it. That is fixed, and the check now watches for it. The system has not been tried yet with two real people and real microphones, and only the Chromium browser was tested.</p>
+          <p><a href="https://github.com/gativarshney/undrop/tree/main/tests">Read the tests on GitHub</a></p>
         </div>
       </section>
 
@@ -147,11 +161,10 @@
         <h2 id="missing-heading">Not built yet</h2>
         <div class="band-body band-body-wide">
           <ul class="checks checks-open">
-            <li>More than one media server, and a coordinator that decides which one carries a call.</li>
-            <li>Noticing that a server has crashed.</li>
-            <li>Moving a live call to a healthy server. This is the promise in the name, and it does not exist yet.</li>
+            <li>Moving a live call to a healthy server when its own server crashes. This is the promise in the name, and it does not exist yet.</li>
+            <li>Noticing a server that has frozen without closing its connections.</li>
             <li>The warm second line, and the comparison between the two ways of recovering.</li>
-            <li>Many calls at once. Only one or two calls at a time have been tried.</li>
+            <li>Many calls at once. Only a few calls at a time have been tried.</li>
             <li>A public server for the page at undrop.vercel.app. Until there is one, that page shows a drawing, and the real system runs on your own computer.</li>
           </ul>
         </div>
@@ -290,13 +303,13 @@
               <p>Two browser tabs talk to each other through one C++ media server.</p>
               <span class="state">Done and tested</span>
             </li>
-            <li class="current">
-              <p>A coordinator places calls on two or three media servers, with call details in Redis.</p>
-              <span class="state">In progress</span>
+            <li class="done">
+              <p>A coordinator places calls on three media servers, with call details in Redis.</p>
+              <span class="state">Done and tested</span>
             </li>
-            <li>
+            <li class="current">
               <p>Crash detection and cold reconnect, measured.</p>
-              <span class="state">Not started</span>
+              <span class="state">In progress</span>
             </li>
             <li>
               <p>The warm second line, measured against cold reconnect.</p>

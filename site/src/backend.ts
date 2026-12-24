@@ -31,6 +31,16 @@ export function findBackend(): string | null {
   return null;
 }
 
+// Where the page can ask the coordinator about the media servers. It is
+// served next to the WebSocket: ".../ws" becomes ".../api/state".
+export function stateUrl(backend: string): string {
+  const url = new URL(backend);
+  url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+  url.pathname = url.pathname.replace(/\/ws$/, "") + "/api/state";
+  url.search = "";
+  return url.toString();
+}
+
 function parseLocal(address: string): string | null {
   try {
     const url = new URL(address);

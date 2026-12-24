@@ -34,6 +34,8 @@ test("three rooms are carried by three different media servers", async ({ browse
     await expect(first.locator("#node")).toHaveText(node);
     await expect(second.locator("#node")).toHaveText(node);
     expect((await systemState(room))?.room).toEqual({ name: room, node, people: 2 });
+    // The picture of the servers on the page says the same.
+    await expect(first.locator(`#server-list [data-node="${node}"] dd`)).toHaveText("Carrying your call");
     pairs.push({ node, first, second });
   }
 
@@ -131,6 +133,8 @@ test("when a media server stops, its calls end and the others carry on", async (
   }
   await listening;
   expect((await systemState())?.nodes[0]).toEqual({ id: "media-1", up: false, rooms: 0 });
+  await expect(carol.locator('#server-list [data-node="media-1"] dd')).toHaveText("Stopped");
+  await expect(carol.locator('#server-list [data-node="media-2"] dd')).toHaveText("Carrying your call");
 
   // They can call again at once. The room goes to a media server that runs.
   await alice.click("#join");
