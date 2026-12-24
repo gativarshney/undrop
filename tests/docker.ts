@@ -39,7 +39,22 @@ export async function restartCount(service: string): Promise<number> {
 // Docker does not start it again by itself after this.
 export const kill = (service: string) => act(service, "kill?signal=SIGKILL");
 
-export const start = (service: string) => act(service, "start");
+// Starts a container that is not running. Does nothing if it is.
+//
+// Docker may be starting the same container at this very moment, because a
+// crashed one is restarted automatically. The two then collide and Docker
+// reports an error about a port in use. So a failed start is tried again
+// a few times before it counts.
+export async function start(service: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await act(service, "start");
+    } catch (error) {
+      if (attempt === 10) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+}
 
 // Freezes every process in the container. Nothing is closed: its network
 // connections stay open and simply go quiet. This is what a hung program or
