@@ -418,6 +418,7 @@ body[data-reach="none"] .status {
   padding-left: calc(var(--rail) * 2);
   padding-right: 112px;
   align-content: center;
+  background: var(--ground);
 }
 .server .part-open {
   flex-wrap: nowrap;
@@ -429,8 +430,9 @@ body[data-reach="none"] .status {
 .server[data-look="standby"] .part-state {
   font-weight: 700;
 }
-.server[data-look="idle"] {
-  background: var(--ground);
+/* White means there and waiting for this call, so only the standby has it. */
+.server[data-look="standby"] {
+  background: var(--plate);
 }
 .server[data-look="silent"],
 .server[data-look="down"],
@@ -440,7 +442,6 @@ body[data-reach="none"] .status {
 }
 .server[data-look="down"] {
   border-style: dashed;
-  background: var(--ground);
 }
 /* Struck through as well as red, so that it can be told without colour. */
 .server[data-look="down"] .part-name {
@@ -962,8 +963,8 @@ body:not([data-mode]) .case {
     padding: 8px 10px;
   }
   .top nav {
-    gap: 2px 13px;
-    font-size: 14px;
+    gap: 2px 10px;
+    font-size: 13px;
   }
   .wordmark {
     font-size: 21px;
