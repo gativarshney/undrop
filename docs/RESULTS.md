@@ -201,6 +201,13 @@ received over all its connections, from its own counters:
 - The first packet over a new connection is found by looking at the
   counters every 20 ms and stepping back. That is good to a few
   milliseconds, not exact.
+- The numbers were taken with the page as it was before the live picture.
+  Old and new page were then compared side by side, without a standby.
+  Median silence, old page against new page: freezes 1109 and 1110 ms (12
+  freezes), crashes 225 and 260 ms (12 crashes), and in a second round 199
+  and 214 ms (24 crashes). So the new page is probably a little slower
+  after a crash without a standby. Why was not looked into. With a standby
+  the two pages were not compared.
 
 ## How to repeat it
 
