@@ -4,5 +4,5 @@ FROM mcr.microsoft.com/playwright:v1.66.1-noble
 WORKDIR /tests
 COPY package.json package-lock.json ./
 RUN npm ci
-COPY playwright.config.ts call.spec.ts ./
+COPY *.ts ./
 CMD ["npx", "playwright", "test"]

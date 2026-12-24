@@ -1,0 +1,127 @@
+import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+
+// What we read from the browser's own statistics (RTCPeerConnection.getStats).
+export interface AudioSample {
+  packetsReceived: number;
+  totalAudioEnergy: number;
+}
+
+export async function readSample(page: Page): Promise<AudioSample> {
+  return page.evaluate(async () => {
+    const connection: RTCPeerConnection | null = (window as any).undrop.peerConnection();
+    if (!connection) throw new Error("this page has no peer connection");
+
+    const sample = { packetsReceived: 0, totalAudioEnergy: 0 };
+    const report = await connection.getStats();
+    report.forEach((record: any) => {
+      if (record.type === "inbound-rtp" && record.kind === "audio") {
+        sample.packetsReceived = record.packetsReceived ?? 0;
+        sample.totalAudioEnergy = record.totalAudioEnergy ?? 0;
+      }
+    });
+    return sample;
+  });
+}
+
+// Every test uses its own rooms, so one test can never disturb another.
+export function uniqueRoom(label: string): string {
+  return `${label}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+}
+
+// Everyone opened by the current test, so they can all be closed after it.
+const people: BrowserContext[] = [];
+
+// Opens the page as a separate person (its own browser context).
+export async function openPage(browser: Browser): Promise<Page> {
+  const context = await browser.newContext();
+  people.push(context);
+  const page = await context.newPage();
+  await page.goto("/");
+  return page;
+}
+
+export async function openAndJoin(browser: Browser, room: string): Promise<Page> {
+  const page = await openPage(browser);
+  await page.fill("#room", room);
+  await page.click("#join");
+  return page;
+}
+
+export async function expectConnected(page: Page): Promise<void> {
+  await expect(page.locator("#status")).toContainText("Connected", { timeout: 20_000 });
+}
+
+// The core check: for `seconds` seconds, sampled once a second, the number of
+// received audio packets must be higher at every single sample, and the
+// received audio must not be silence.
+export async function expectAudioFlowing(page: Page, name: string, seconds = 10): Promise<void> {
+  // Wait for the first packet, then start the clock.
+  await expect
+    .poll(async () => (await readSample(page)).packetsReceived, { timeout: 20_000 })
+    .toBeGreaterThan(0);
+
+  const first = await readSample(page);
+  let previous = first;
+  for (let second = 1; second <= seconds; second++) {
+    await page.waitForTimeout(1000);
+    const now = await readSample(page);
+    expect(now.packetsReceived, `${name}: packets received at second ${second}`).toBeGreaterThan(
+      previous.packetsReceived,
+    );
+    previous = now;
+  }
+
+  expect(previous.totalAudioEnergy, `${name}: audio energy must be above zero`).toBeGreaterThan(0);
+  expect(previous.totalAudioEnergy, `${name}: audio energy must rise`).toBeGreaterThan(
+    first.totalAudioEnergy,
+  );
+  console.log(
+    `${name}: packets ${first.packetsReceived} -> ${previous.packetsReceived}, ` +
+      `audio energy ${first.totalAudioEnergy.toFixed(4)} -> ${previous.totalAudioEnergy.toFixed(4)}`,
+  );
+}
+
+// ---- What the system says about itself -------------------------------------------
+
+export interface SystemState {
+  nodes: { id: string; up: boolean; rooms: number }[];
+  room: { name: string; node: string; people: number } | null;
+}
+
+const baseURL = process.env.BASE_URL ?? "http://localhost:8080";
+
+// Asks the coordinator, the same way the page does. Null if it cannot answer.
+export async function systemState(room?: string): Promise<SystemState | null> {
+  try {
+    const query = room ? `?room=${encodeURIComponent(room)}` : "";
+    const response = await fetch(`${baseURL}/api/state${query}`);
+    return response.ok ? ((await response.json()) as SystemState) : null;
+  } catch {
+    return null;
+  }
+}
+
+// True when signaling can reach the coordinator, so that a join can work.
+export async function joinsPossible(): Promise<boolean> {
+  try {
+    return (await fetch(`${baseURL}/api/health`)).ok;
+  } catch {
+    return false;
+  }
+}
+
+// Closes everyone the test opened, then waits until the system is back to
+// its starting point: every media server up and carrying nothing. The next
+// test can then count on where its rooms will be placed.
+export async function closeEveryoneAndSettle(): Promise<void> {
+  await Promise.all(people.splice(0).map((context) => context.close()));
+  await expect
+    .poll(
+      async () => {
+        const state = await systemState();
+        return state !== null && state.nodes.every((node) => node.up && node.rooms === 0) && (await joinsPossible());
+      },
+      { timeout: 30_000, message: "the system did not return to idle" },
+    )
+    .toBe(true);
+}
