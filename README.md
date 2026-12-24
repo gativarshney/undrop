@@ -131,9 +131,13 @@ The page in `site/` runs in two places:
   Undrop server yet, so that copy shows a simulation, marked as a simulation,
   and the test results.
 
-Which backend a copy talks to is set in `site/static/config.js`. To try the
-public page against the system on your own computer, add
-`?backend=ws://localhost:8080/ws` to its address.
+Which backend a copy talks to is set in `site/static/config.js`.
+
+The public page also accepts `?backend=ws://localhost:8080/ws` in its
+address, to make it talk to a system on your own computer. A browser may
+refuse that, because it is a public page reaching into your machine. In the
+one check that was made, it was refused. The reliable way to use the real
+system is `http://localhost:8080`.
 
 ## Documentation
 
