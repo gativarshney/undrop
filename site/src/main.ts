@@ -5,15 +5,15 @@
 // controls. Without one it keeps showing the simulation, which is the default
 // in the HTML and is marked there as a simulation.
 
-import { findBackend, stateUrl } from "./backend.js";
-import { Call, type AudioSource } from "./call.js";
+import { apiUrl, findBackend } from "./backend.js";
+import { Call, type AudioSource, type Move } from "./call.js";
 import { copyDrawing, ServerMap } from "./servers.js";
 import { readAudioStats } from "./stats.js";
 
 // A handle for the automated test and for the browser console.
 declare global {
   interface Window {
-    undrop?: { peerConnection(): RTCPeerConnection | null };
+    undrop?: { peerConnection(): RTCPeerConnection | null; moves(): readonly Move[] };
   }
 }
 
@@ -28,6 +28,10 @@ function startLive(backend: string): void {
   const joinButton = element<HTMLButtonElement>("join");
   const leaveButton = element<HTMLButtonElement>("leave");
   const muteButton = element<HTMLButtonElement>("mute");
+  const crashButton = element<HTMLButtonElement>("crash-server");
+  const crashNote = element<HTMLParagraphElement>("crash-note");
+  const movesValue = element<HTMLElement>("stat-moves");
+  const gapValue = element<HTMLElement>("stat-gap");
   const statusLine = element<HTMLParagraphElement>("status");
   const nodeValue = element<HTMLElement>("node");
   const remoteAudio = element<HTMLAudioElement>("remote-audio");
@@ -52,7 +56,7 @@ function startLive(backend: string): void {
   const serverMap = new ServerMap(
     liveServers,
     element<HTMLElement>("server-list"),
-    stateUrl(backend),
+    apiUrl(backend, "state"),
     () => currentRoom,
   );
 
@@ -74,6 +78,15 @@ function startLive(backend: string): void {
         statusLine.textContent = "The browser blocked audio playback. Click anywhere on the page.";
       });
     },
+    onMoving(_from, to) {
+      nodeValue.textContent = to;
+      void serverMap.refresh();
+    },
+    onMoved(move) {
+      movesValue.textContent = String(call.moves().length);
+      gapValue.textContent = move.gapMs === null ? "nobody was talking" : String(move.gapMs);
+      void serverMap.refresh();
+    },
     onEnded(problem) {
       window.clearInterval(statsTimer);
       statsTimer = undefined;
@@ -90,7 +103,10 @@ function startLive(backend: string): void {
     joinButton.disabled = inCall;
     leaveButton.disabled = !inCall;
     muteButton.disabled = !inCall;
+    crashButton.disabled = !inCall;
     if (!inCall) {
+      movesValue.textContent = "0";
+      gapValue.textContent = "none yet";
       muted = false;
       muteButton.textContent = "Mute";
       muteButton.setAttribute("aria-pressed", "false");
@@ -131,6 +147,24 @@ function startLive(backend: string): void {
     muteButton.setAttribute("aria-pressed", String(muted));
   });
 
+  // Asks the coordinator to make the media server that carries this call end
+  // its process. What happens next is not acted out by the page: it is the
+  // system reacting to a server that is really gone.
+  crashButton.addEventListener("click", async () => {
+    if (currentRoom === null) return;
+    crashNote.textContent = "";
+    try {
+      const url = `${apiUrl(backend, "crash")}?room=${encodeURIComponent(currentRoom)}`;
+      const response = await fetch(url, { method: "POST" });
+      const answer = (await response.json()) as { node?: string; error?: string };
+      crashNote.textContent = response.ok
+        ? `Asked ${answer.node} to end its process.`
+        : (answer.error ?? `The request failed (${response.status}).`);
+    } catch {
+      crashNote.textContent = "The coordinator could not be reached.";
+    }
+  });
+
   if (source === "tone") {
     element<HTMLElement>("source-note").textContent =
       "Test tone mode: this tab sends a steady tone instead of your microphone.";
@@ -143,7 +177,7 @@ function startLive(backend: string): void {
   element<HTMLElement>("live").hidden = false;
   document.body.dataset.mode = "live";
 
-  window.undrop = { peerConnection: () => call.peerConnection() };
+  window.undrop = { peerConnection: () => call.peerConnection(), moves: () => call.moves() };
   setInCall(false);
   serverMap.start();
 }

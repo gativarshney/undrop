@@ -908,3 +908,18 @@ a:focus-visible {
     grid-column: 2;
   }
 }
+
+/* The button that makes a real media server fail, with its explanation. */
+.break-it {
+  margin-top: 1.75rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--rule);
+}
+
+.break-it .crash {
+  margin-top: 0;
+}
+
+.break-it .console-note {
+  margin-top: 0.6rem;
+}

@@ -55,6 +55,12 @@
             <p id="status" class="console-status" role="status" aria-live="polite">Not in a room.</p>
             <p class="console-note">To try it alone, open this page in two tabs, use the same room name in both, and join. Wear headphones, or the two tabs will echo.</p>
 
+            <div class="break-it">
+              <button id="crash-server" type="button" class="button crash" disabled>Crash the media server carrying this call</button>
+              <p class="console-note">This is not acted out. It ends that server's process for real, for everyone on it. The call should move to another server by itself.</p>
+              <p id="crash-note" class="console-note" role="status" aria-live="polite"></p>
+            </div>
+
             <h3 class="numbers-heading" id="numbers-heading">Live audio numbers</h3>
             <dl class="numbers" aria-labelledby="numbers-heading">
               <div><dt>Media server</dt><dd id="node">none</dd></div>
@@ -62,8 +68,10 @@
               <div><dt>Packets received</dt><dd id="stat-received">0</dd></div>
               <div><dt>Jitter (ms)</dt><dd id="stat-jitter">0</dd></div>
               <div><dt>Packets lost</dt><dd id="stat-lost">0</dd></div>
+              <div><dt>Times this call was moved</dt><dd id="stat-moves">0</dd></div>
+              <div><dt>Silence during the last move (ms)</dt><dd id="stat-gap">none yet</dd></div>
             </dl>
-            <p class="console-note">These come from the browser itself, once a second. "Packets received" keeps rising while the other person is in the room.</p>
+            <p class="console-note">These come from the browser itself, once a second. "Packets received" keeps rising while the other person is in the room, and starts again from zero after a move, because a move is a new connection.</p>
           </div>
         </div>
         <audio id="remote-audio" autoplay></audio>

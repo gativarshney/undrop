@@ -31,12 +31,13 @@ export function findBackend(): string | null {
   return null;
 }
 
-// Where the page can ask the coordinator about the media servers. It is
-// served next to the WebSocket: ".../ws" becomes ".../api/state".
-export function stateUrl(backend: string): string {
+// Where the page can reach the coordinator: "state" to ask about the media
+// servers, "crash" to make one fail. Both are served next to the WebSocket:
+// ".../ws" becomes ".../api/state".
+export function apiUrl(backend: string, name: "state" | "crash"): string {
   const url = new URL(backend);
   url.protocol = url.protocol === "wss:" ? "https:" : "http:";
-  url.pathname = url.pathname.replace(/\/ws$/, "") + "/api/state";
+  url.pathname = url.pathname.replace(/\/ws$/, "") + "/api/" + name;
   url.search = "";
   return url.toString();
 }
