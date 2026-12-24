@@ -11,6 +11,10 @@ export default defineConfig({
   // sometimes must show up as a failure.
   workers: 1,
   retries: 0,
+  // The measurements take minutes and are not checks. They only run when
+  // asked for: MEASURE=1 npx playwright test
+  grep: process.env.MEASURE ? /@measure/ : undefined,
+  grepInvert: process.env.MEASURE ? undefined : /@measure/,
   reporter: [["list"]],
   use: {
     baseURL,

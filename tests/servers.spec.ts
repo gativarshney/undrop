@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { kill, restart, restartCount, start } from "./docker";
+import { restart, restartCount, start } from "./docker";
 import {
   closeEveryoneAndSettle,
   expectAudioFlowing,
@@ -10,8 +10,8 @@ import {
   uniqueRoom,
 } from "./helpers";
 
-// Several media servers, the coordinator, and what happens when one of them
-// stops. These tests stop real containers.
+// Several media servers and a coordinator that can be restarted. What
+// happens when a media server fails is in failover.spec.ts.
 
 test.afterEach(async () => {
   // Whatever a test stopped is started again, also when the test failed.
@@ -99,51 +99,5 @@ test("the coordinator restarts during a call and the call goes on", async ({ bro
   await Promise.all([
     expectAudioFlowing(alice, "alice after the restart", 5),
     expectAudioFlowing(bob, "bob after the restart", 5),
-  ]);
-});
-
-test("when a media server stops, its calls end and the others carry on", async ({ browser }) => {
-  const doomed = uniqueRoom("doomed");
-  const alice = await openAndJoin(browser, doomed);
-  const bob = await openAndJoin(browser, doomed);
-  await expectConnected(alice);
-  await expectConnected(bob);
-  await expect(alice.locator("#node")).toHaveText("media-1");
-
-  const safe = uniqueRoom("safe");
-  const carol = await openAndJoin(browser, safe);
-  const dave = await openAndJoin(browser, safe);
-  await expectConnected(carol);
-  await expectConnected(dave);
-  await expect(carol.locator("#node")).toHaveText("media-2");
-
-  // Carol and Dave are listened to for eight seconds. Two seconds in,
-  // the media server of Alice and Bob is killed.
-  const listening = Promise.all([
-    expectAudioFlowing(carol, "carol on the surviving server", 8),
-    expectAudioFlowing(dave, "dave on the surviving server", 8),
-  ]);
-  await alice.waitForTimeout(2000);
-  await kill("media-1");
-
-  // Alice and Bob are told what happened and are back at the start.
-  for (const page of [alice, bob]) {
-    await expect(page.locator("#status")).toContainText("Media server media-1 stopped");
-    await expect(page.locator("#join")).toBeEnabled();
-  }
-  await listening;
-  expect((await systemState())?.nodes[0]).toEqual({ id: "media-1", up: false, rooms: 0 });
-  await expect(carol.locator('#server-list [data-node="media-1"] dd')).toHaveText("Stopped");
-  await expect(carol.locator('#server-list [data-node="media-2"] dd')).toHaveText("Carrying your call");
-
-  // They can call again at once. The room goes to a media server that runs.
-  await alice.click("#join");
-  await bob.click("#join");
-  await expectConnected(alice);
-  await expectConnected(bob);
-  await expect(alice.locator("#node")).toHaveText("media-3");
-  await Promise.all([
-    expectAudioFlowing(alice, "alice on another server", 5),
-    expectAudioFlowing(bob, "bob on another server", 5),
   ]);
 });

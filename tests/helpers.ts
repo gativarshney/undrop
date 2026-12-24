@@ -23,6 +23,8 @@ export async function readSample(page: Page): Promise<AudioSample> {
   });
 }
 
+const baseURL = process.env.BASE_URL ?? "http://localhost:8080";
+
 // Every test uses its own rooms, so one test can never disturb another.
 export function uniqueRoom(label: string): string {
   return `${label}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
@@ -81,14 +83,44 @@ export async function expectAudioFlowing(page: Page, name: string, seconds = 10)
   );
 }
 
+// ---- Moves of a call from one media server to another ---------------------------
+
+// What the page recorded about one move. See Move in site/src/call.ts.
+export interface Move {
+  from: string;
+  to: string;
+  gapMs: number | null;
+  noticedMs: number | null;
+}
+
+export async function movesOf(page: Page): Promise<Move[]> {
+  return page.evaluate(() => [...(window as any).undrop.moves()]);
+}
+
+// Makes the media server that carries `room` end its own process.
+export async function crashServerOf(room: string): Promise<string> {
+  const response = await fetch(`${baseURL}/api/crash?room=${encodeURIComponent(room)}`, { method: "POST" });
+  const answer = (await response.json()) as { node?: string; error?: string };
+  if (!response.ok || !answer.node) throw new Error(`crash request failed: ${response.status} ${answer.error}`);
+  return answer.node;
+}
+
+// Waits until every media server is connected to the coordinator again.
+export async function expectAllServersUp(): Promise<void> {
+  await expect
+    .poll(async () => (await systemState())?.nodes.every((node) => node.up) ?? false, {
+      timeout: 30_000,
+      message: "not every media server came back",
+    })
+    .toBe(true);
+}
+
 // ---- What the system says about itself -------------------------------------------
 
 export interface SystemState {
   nodes: { id: string; up: boolean; rooms: number }[];
   room: { name: string; node: string; people: number } | null;
 }
-
-const baseURL = process.env.BASE_URL ?? "http://localhost:8080";
 
 // Asks the coordinator, the same way the page does. Null if it cannot answer.
 export async function systemState(room?: string): Promise<SystemState | null> {

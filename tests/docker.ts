@@ -41,5 +41,18 @@ export const kill = (service: string) => act(service, "kill?signal=SIGKILL");
 
 export const start = (service: string) => act(service, "start");
 
+// Freezes every process in the container. Nothing is closed: its network
+// connections stay open and simply go quiet. This is what a hung program or
+// a cut network cable looks like from the outside.
+export const pause = (service: string) => act(service, "pause");
+
+// Lets a frozen container run again. Does nothing if it was not frozen.
+export async function unpause(service: string): Promise<void> {
+  const { status, body } = await docker("POST", `/containers/${containerOf(service)}/unpause`);
+  if (status !== 204 && !body.includes("not paused")) {
+    throw new Error(`docker unpause of ${service} failed with ${status}: ${body}`);
+  }
+}
+
 // Stops the process and starts it again, with no time to shut down nicely.
 export const restart = (service: string) => act(service, "restart?t=0");
