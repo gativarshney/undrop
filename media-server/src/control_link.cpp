@@ -34,13 +34,16 @@ void ControlLink::stop() {
 }
 
 void ControlLink::accept(std::shared_ptr<rtc::WebSocket> client) {
+	// `previous` is let go of at the end of this function, on the server's
+	// own thread. That is a safe place to destroy a socket (see onClosed).
 	std::shared_ptr<rtc::WebSocket> previous;
 	{
 		std::lock_guard<std::mutex> lock(mMutex);
 		previous = std::exchange(mClient, client);
+		mAttended = true;
 	}
 
-	if (previous) {
+	if (previous && previous->isOpen()) {
 		logInfo("a new coordinator connection replaces the old one");
 		previous->close();
 	}
@@ -78,11 +81,16 @@ void ControlLink::accept(std::shared_ptr<rtc::WebSocket> client) {
 
 	client->onClosed([this, weak]() {
 		std::lock_guard<std::mutex> lock(mMutex);
-		if (mClient && mClient == weak.lock()) {
-			mClient.reset();
-			mAloneSince = std::chrono::steady_clock::now();
-			logInfo("coordinator disconnected, calls keep running");
-		}
+		if (mClient != weak.lock() || !mAttended)
+			return;
+
+		// The closed socket stays in mClient until the next connection
+		// replaces it. Letting go of it here would destroy the socket, and
+		// the library destroys a socket's callbacks with it. That would be
+		// this very function, while it is still running: a crash.
+		mAttended = false;
+		mAloneSince = std::chrono::steady_clock::now();
+		logInfo("coordinator disconnected, calls keep running");
 	});
 }
 
@@ -105,7 +113,7 @@ void ControlLink::send(const json &message) {
 
 std::chrono::seconds ControlLink::unattendedFor() {
 	std::lock_guard<std::mutex> lock(mMutex);
-	if (mClient)
+	if (mAttended)
 		return std::chrono::seconds(0);
 	return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() -
 	                                                        mAloneSince);

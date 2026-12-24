@@ -43,8 +43,11 @@ private:
 	MessageHandler mOnMessage;
 	HelloMaker mMakeHello;
 
-	std::mutex mMutex; // guards mClient and mAloneSince
+	std::mutex mMutex; // guards the three fields below
+	// The newest connection. It may already be closed: see onClosed in the
+	// .cpp file for why a closed socket is kept until the next one arrives.
 	std::shared_ptr<rtc::WebSocket> mClient;
+	bool mAttended = false; // true while mClient is a live connection
 	std::chrono::steady_clock::time_point mAloneSince = std::chrono::steady_clock::now();
 	std::unique_ptr<rtc::WebSocketServer> mServer;
 };

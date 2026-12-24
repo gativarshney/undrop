@@ -655,3 +655,30 @@ was rejected, and why. Newest entries are at the bottom of each section.
 - **Why:** cases like "a peer left while the coordinator was restarting"
   are hard to produce with real browsers and take milliseconds here. A
   failed test stops the image from being built.
+
+### 2026-12-24: A closed control socket is kept until the next one arrives
+
+- **Chosen:** when the coordinator's connection closes, the media server
+  only marks the link as unattended. The socket object is released later,
+  when a new connection replaces it or the server stops.
+- **Rejected:** releasing the socket inside its own "closed" callback, which
+  is what the code did before.
+- **Why:** releasing the last reference destroys the socket, and the library
+  destroys a socket's callbacks with it. Inside the "closed" callback that
+  means the running function destroys itself. The media server crashed with
+  a segmentation fault in 2 of 3 cases when the coordinator was killed.
+  Docker restarted it at once, so nothing looked wrong except that every
+  call on it was gone. The test that restarts the coordinator during a call
+  found this, and it now also checks that no media server was restarted.
+
+### 2026-12-24: Tests reach Docker through its socket
+
+- **Chosen:** the test container gets `/var/run/docker.sock` mounted, and
+  `tests/docker.ts` asks Docker to kill, start or restart a container.
+- **Rejected:** a "please crash" message built into the services. Running
+  the failure steps by hand.
+- **Why:** a process that is killed from outside has no chance to clean up,
+  which is what a real crash looks like. A crash the process performs itself
+  could behave more politely than a real one without anyone noticing.
+  The socket gives full control over Docker, so it is mounted only into the
+  test container, which is never part of the running system.
