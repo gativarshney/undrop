@@ -1,5 +1,5 @@
 import { WebSocket } from "ws";
-import type { MediaEvent, MediaRequest, PeerRef } from "./protocol";
+import type { MediaRequest, MediaEvent, PeerEvent, PeerRef } from "./protocol";
 
 const RETRY_MS = 1000;
 // A media server that has not answered this long after the coordinator
@@ -10,8 +10,9 @@ export interface MediaNodeHandlers {
   // The node connected and listed the peers it holds.
   onHello(peers: PeerRef[]): void;
   // An event about one peer: its offer, a candidate, a state change, an error.
-  onEvent(event: Exclude<MediaEvent, { type: "hello" }>): void;
-  // The node is gone: its connection closed, or it never answered.
+  onEvent(event: PeerEvent): void;
+  // The node is gone: its connection closed, it went silent, or it never
+  // answered.
   onDown(): void;
 }
 
@@ -19,13 +20,22 @@ export interface MediaNodeHandlers {
 //
 // The coordinator is the client here: it dials the media server and keeps
 // trying until it gets through, so the two can start in any order.
+//
+// There are two ways to learn that a media server is gone. If its process
+// dies, the operating system closes the connection and that is seen at once.
+// If it freezes, or its machine or network is cut off, the connection stays
+// open and simply goes quiet. For that case the media server sends a
+// heartbeat several times a second, and one that has been silent for
+// `silenceLimitMs` is treated as gone.
 export class MediaNode {
   private socket: WebSocket | null = null;
   private up = false;
+  private silenceTimer: NodeJS.Timeout | undefined;
 
   constructor(
     readonly id: string,
     private readonly url: string,
+    private readonly silenceLimitMs: number,
     private readonly handlers: MediaNodeHandlers,
   ) {
     this.connect();
@@ -43,11 +53,26 @@ export class MediaNode {
     if (this.up) this.socket!.send(JSON.stringify(request));
   }
 
+  // Starts the countdown again. Called for every message that arrives.
+  private heard(socket: WebSocket): void {
+    clearTimeout(this.silenceTimer);
+    this.silenceTimer = setTimeout(() => {
+      console.error(`node ${this.id}: silent for ${this.silenceLimitMs} ms, treating it as gone`);
+      // Not close(): that would wait for an answer from the other side,
+      // and the other side is not answering.
+      socket.terminate();
+    }, this.silenceLimitMs);
+  }
+
   private connect(): void {
-    const socket = new WebSocket(this.url);
+    // A frozen media server accepts the connection and then says nothing.
+    // The handshake limit keeps such an attempt from hanging for ever.
+    const socket = new WebSocket(this.url, { handshakeTimeout: RETRY_MS });
     this.socket = socket;
 
     socket.on("message", (data) => {
+      this.heard(socket);
+
       let event: MediaEvent;
       try {
         event = JSON.parse(data.toString()) as MediaEvent;
@@ -68,6 +93,7 @@ export class MediaNode {
         this.handlers.onHello(event.peers);
         return;
       }
+      if (event.type === "heartbeat") return; // it has done its job above
       if (this.up) this.handlers.onEvent(event);
     });
 
@@ -75,6 +101,7 @@ export class MediaNode {
     socket.on("error", () => {});
 
     socket.on("close", () => {
+      clearTimeout(this.silenceTimer);
       const wasUp = this.up;
       this.up = false;
       this.socket = null;

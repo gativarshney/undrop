@@ -131,19 +131,98 @@ test("a join is refused while the store cannot be written", async () => {
   assert.equal(nodes.get("media-1")!.sent.length, 0, "no media server may be told about a call that is not recorded");
 });
 
-test("when a media server stops, only its calls end", async () => {
-  const { coordinator, store, last } = setUp();
-  await coordinator.join("a", "a1");
-  await coordinator.join("b", "b1");
+// Marks a media server as gone and tells the coordinator, as its connection does.
+async function stop(env: ReturnType<typeof setUp>, nodeId: string): Promise<void> {
+  env.nodes.get(nodeId)!.up = false;
+  await env.coordinator.nodeDown(nodeId);
+}
 
-  await coordinator.nodeDown("media-1");
+test("when a media server stops, its calls move to the least busy other one", async () => {
+  const env = setUp();
+  const { coordinator, store, nodes, last, delivered } = env;
+  await coordinator.join("a", "a1");
+  await coordinator.join("a", "a2");
+  await coordinator.join("b", "b1"); // on media-2
+  delivered.length = 0;
+
+  await stop(env, "media-1");
+
+  // media-2 has a call and media-3 has none.
+  assert.equal(store.rooms.get("a")?.primary, "media-3");
+  assert.deepEqual(store.rooms.get("a")?.peers, ["a1", "a2"]);
+  assert.deepEqual(last("a1", "moved")?.message, { type: "moved", from: "media-1", node: "media-3" });
+  assert.deepEqual(last("a2", "moved")?.message, { type: "moved", from: "media-1", node: "media-3" });
+  assert.deepEqual(nodes.get("media-3")!.sent, [
+    { type: "join", room: "a", peer: "a1" },
+    { type: "join", room: "a", peer: "a2" },
+  ]);
+  // Nobody was put out of a room, and the other call heard nothing.
+  assert.equal(delivered.some((entry) => entry.final), false);
+  assert.equal(delivered.some((entry) => entry.peer === "b1"), false);
+});
+
+test("after a move, the old media server is no longer listened to", async () => {
+  const env = setUp();
+  const { coordinator, nodes, last } = env;
+  await coordinator.join("a", "a1");
+  await stop(env, "media-1");
+
+  // A late offer from the old one, and an answer meant for it.
+  await coordinator.nodeEvent("media-1", { type: "offer", room: "a", peer: "a1", sdp: "old" });
+  assert.equal(last("a1", "offer"), undefined);
+  coordinator.answer("a1", "media-1", "for the old one");
+
+  await coordinator.nodeEvent("media-2", { type: "offer", room: "a", peer: "a1", sdp: "new" });
+  assert.deepEqual(last("a1", "offer")?.message, { type: "offer", node: "media-2", sdp: "new" });
+  coordinator.answer("a1", "media-2", "for the new one");
+  assert.deepEqual(nodes.get("media-2")!.sent.at(-1), { type: "answer", room: "a", peer: "a1", sdp: "for the new one" });
+});
+
+test("a call moves again when the second media server stops too", async () => {
+  const env = setUp();
+  await env.coordinator.join("a", "a1");
+  await stop(env, "media-1");
+  await stop(env, "media-2");
+  assert.equal(env.store.rooms.get("a")?.primary, "media-3");
+  assert.deepEqual(env.last("a1", "moved")?.message, { type: "moved", from: "media-2", node: "media-3" });
+});
+
+test("when no other media server is running, the call ends", async () => {
+  const env = setUp();
+  const { coordinator, store, nodes, last } = env;
+  nodes.get("media-2")!.up = false;
+  nodes.get("media-3")!.up = false;
+  await coordinator.join("a", "a1");
+
+  await stop(env, "media-1");
 
   const news = last("a1", "error");
   assert.equal(news?.final, true);
   assert.equal(news?.message.type === "error" && news.message.code, "media-lost");
   assert.equal(store.rooms.has("a"), false);
-  assert.equal(store.rooms.has("b"), true);
-  assert.equal(last("b1", "error"), undefined);
+});
+
+test("a move that cannot be recorded ends the call", async () => {
+  const env = setUp();
+  const { coordinator, store, nodes, last } = env;
+  await coordinator.join("a", "a1");
+  store.broken = true;
+
+  await stop(env, "media-1");
+
+  assert.equal(last("a1", "error")?.final, true);
+  assert.equal(last("a1", "moved"), undefined);
+  assert.deepEqual(nodes.get("media-2")!.sent, [], "no media server may be given a call that is not recorded");
+});
+
+test("a crash request reaches the media server that carries the room", async () => {
+  const { coordinator, nodes } = setUp();
+  await coordinator.join("a", "a1");
+  await coordinator.join("b", "b1");
+
+  assert.equal(coordinator.crashNodeOf("b"), "media-2");
+  assert.deepEqual(nodes.get("media-2")!.sent.at(-1), { type: "crash" });
+  assert.equal(coordinator.crashNodeOf("nobody-here"), null);
 });
 
 test("a new coordinator picks up the calls of the old one", async () => {
@@ -188,14 +267,15 @@ test("after a restart, peers that left in the meantime are cleaned up", async ()
   assert.deepEqual(second.nodes.get("media-1")!.sent, [{ type: "leave", room: "a", peer: "a2" }]);
 });
 
-test("a media server that restarted and lost a call ends that call", async () => {
+test("a call is moved off a media server that restarted and lost it", async () => {
   const { coordinator, store, last } = setUp();
   await coordinator.join("a", "a1");
 
-  // It connects again and holds nothing.
+  // It connects again and holds nothing. This happens when it restarted
+  // while the coordinator was away and could not see it stop.
   await coordinator.nodeHello("media-1", []);
-  assert.equal(store.rooms.has("a"), false);
-  assert.equal(last("a1", "error")?.final, true);
+  assert.equal(store.rooms.get("a")?.primary, "media-2");
+  assert.deepEqual(last("a1", "moved")?.message, { type: "moved", from: "media-1", node: "media-2" });
 });
 
 test("a media server is told to drop a peer nobody knows", async () => {

@@ -682,3 +682,154 @@ was rejected, and why. Newest entries are at the bottom of each section.
   could behave more politely than a real one without anyone noticing.
   The socket gives full control over Docker, so it is mounted only into the
   test container, which is never part of the running system.
+
+## Noticing a dead media server and moving its calls
+
+### 2026-12-24: A heartbeat every 250 ms, and 1000 ms of silence means gone
+
+- **Chosen:** every media server sends `{"type":"heartbeat"}` on its control
+  link every 250 ms (`HEARTBEAT_MS`). The coordinator restarts a timer on
+  every message from a media server. If the timer reaches 1000 ms
+  (`HEARTBEAT_TIMEOUT_MS`), it closes the link and treats that media server
+  as gone.
+- **Rejected:** only watching for a closed connection, as before. WebSocket
+  ping and pong frames. The coordinator asking and the media server
+  answering. TCP keepalive.
+- **Why:** a closed connection only shows a process that died. A process
+  that hangs, or a machine whose network is cut, keeps its connection open
+  and just goes quiet. That case needs a clock. A message the media server
+  sends by itself is the simplest thing that proves its main loop is still
+  turning: it comes from the same loop that already wakes up to check for
+  the stop signal. Ping frames are answered inside the WebSocket library,
+  on a thread that can still work while the rest is stuck. Asking and
+  answering needs twice the messages for the same information. TCP
+  keepalive is tuned in seconds to minutes, not in parts of a second.
+  1000 ms allows three heartbeats to be lost or late before a call is
+  moved, because a move that was not needed costs a gap in the audio.
+
+### 2026-12-24: A closed connection still counts at once
+
+- **Chosen:** when the control link closes, the coordinator acts
+  immediately and does not wait for the heartbeat timer.
+- **Rejected:** using only the heartbeat for both cases.
+- **Why:** when a process dies, the operating system closes its sockets
+  within milliseconds. Waiting a full second for a fact that is already
+  known would make the common case, a crash, as slow as the rare one.
+
+### 2026-12-24: The calls of a dead media server are moved, not ended
+
+- **Chosen:** for each room on the dead media server the coordinator picks
+  another one, writes that to Redis, tells the browsers `moved`, and sends
+  the new media server a `join` for each person. The new media server makes
+  fresh offers. Each browser closes its old connection and answers the new
+  one. This is a cold reconnect: nothing is prepared before the failure.
+- **Rejected:** ending the call and letting people press Join, which is
+  what the system did until now. Letting each browser notice the failure
+  by itself and ask to be moved.
+- **Why:** the call is the thing to protect. The coordinator learns of the
+  failure once, for all calls on that server, and is the only part that
+  knows which other servers are running and how busy they are. A browser
+  on its own needs seconds to be sure its media connection is dead, and two
+  browsers in one call could pick different servers.
+
+### 2026-12-24: A move reuses the join path of the media server
+
+- **Chosen:** the new media server gets ordinary `join` messages. It does
+  not know that this is a move.
+- **Rejected:** a special `takeover` message carrying state from the old
+  media server.
+- **Why:** there is no state to carry. A media server holds only what a
+  fresh connection creates anyway: keys, counters, packet numbers. The old
+  one is dead and cannot hand anything over. One path for both cases means
+  the path used in a failure is the same one every normal call tests.
+
+### 2026-12-24: No version number on moves
+
+- **Chosen:** `moved` carries only the old and the new media server.
+- **Rejected:** a counter per room that grows with every move, so a browser
+  could throw away messages from an older move.
+- **Why:** it is not needed yet. The coordinator handles one message at a
+  time, drops everything that comes from a media server the room has left,
+  and reaches each browser over one ordered connection. So a browser can
+  never see an old offer after a newer `moved`. A unit test covers this.
+  A counter becomes useful when a browser holds two connections at once.
+
+### 2026-12-24: A move that cannot be recorded ends the call
+
+- **Chosen:** if Redis cannot be written while a room is being moved, the
+  room ends and the people are told why.
+- **Rejected:** moving it anyway and fixing Redis later.
+- **Why:** it keeps one rule for everything: no call runs anywhere that
+  Redis does not know about. A call moved without a record would sit on a
+  media server that Redis does not name. The next coordinator to start
+  would find it there, not recognise it, and break it, with no reason a
+  person could understand. This only happens when Redis and a media server
+  fail at the same moment.
+
+### 2026-12-24: A media server that restarted is not given its old calls back
+
+- **Chosen:** a room is never moved onto the media server it is leaving,
+  even when that one is already running again.
+- **Rejected:** picking freely among all running media servers.
+- **Why:** something just went wrong with that server, and it is the one
+  place where it might go wrong again a second later. With three servers
+  there is always another choice unless two are down.
+
+### 2026-12-24: The browser keeps each connection in its own object
+
+- **Chosen:** `site/src/leg.ts` holds one WebRTC connection to one media
+  server. `site/src/call.ts` holds the room, the signaling socket and the
+  current leg, and replaces the leg when the call is moved.
+- **Rejected:** keeping one connection object for the whole call and
+  resetting its fields on a move.
+- **Why:** after a move, late events of the old connection still arrive.
+  With one object per connection, anything from a leg that is no longer the
+  current one is simply ignored. It is also the shape the next phase needs,
+  where a call holds two legs at the same time.
+
+### 2026-12-24: What "silence during a move" means, and how it is measured
+
+- **Chosen:** the gap is the time from the last audio packet that arrived
+  over the old media server to the first audio packet that arrived over
+  the new one, measured in the listening browser from the browser's own
+  counters (`lastPacketReceivedTimestamp` and `packetsReceived` of
+  `getStats`). Each of the two people measures the other one's audio.
+  The first part of the gap, until the browser is told about the move, is
+  recorded separately.
+- **Rejected:** measuring in the coordinator, from "noticed" to "new offer
+  sent". Measuring silence in the sound that is played.
+- **Why:** only the listener knows when audio really stopped and came back.
+  Times taken inside the coordinator leave out the two largest parts: the
+  time before anything was noticed, and the time the browsers need to
+  connect again. Measuring the played sound would be closer to what a
+  person hears, but the browser hides missing packets by stretching and
+  repeating sound, so the result would depend on the browser as much as on
+  this system. The packet gap is the same question for every design, which
+  matters because the next phase is compared against this one.
+  One limit: the first packet over the new connection is found by looking
+  at the counters every 20 ms and stepping back one packet length for each
+  packet already counted. That is an estimate, good to a few milliseconds.
+
+### 2026-12-24: A crash switch for the page, next to killing from outside
+
+- **Chosen:** the coordinator has `POST /crash?room=name`. It sends the
+  media server of that room a `crash` message, and the media server calls
+  `_Exit`, which ends the process on the spot. Both sides obey only when
+  started with `ALLOW_CRASH=1`. The coordinator allows one crash every two
+  seconds. The compose file switches it on. The tests also still freeze and
+  kill containers from outside, through Docker.
+- **Rejected:** no switch, so a failure can only be made from a terminal.
+  A switch that names the media server to crash. A simulated failure where
+  the media server only stops forwarding.
+- **Why:** the page should let a visitor break the real thing and watch,
+  and a web page cannot reach Docker. An earlier entry rejected a built-in
+  crash message because a process that ends itself might do it more
+  politely than a real crash. `_Exit` answers that: it runs no cleanup, no
+  destructors and sends no goodbye, so the coordinator sees exactly what
+  it sees when the process is killed. The freeze test and the "no server
+  left" test still act from outside. The caller must name a room, and only
+  the people in a call know its name, so a stranger cannot aim at someone
+  else's call. Naming a server directly would let anyone take all of them
+  down in turn. Off unless switched on, because a public server must be
+  able to run without it.
+

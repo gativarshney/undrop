@@ -42,6 +42,7 @@ Address: `ws://localhost:8080/ws` (the web server passes it on to signaling).
 | `{"type":"joined","room":"demo","peerId":"...","node":"media-1","others":0}` | coordinator | You are in. `node` is the media server carrying the call. `others` is how many people were already there. |
 | `{"type":"offer","node":"media-1","sdp":"..."}` | coordinator | The SDP offer of that media server. Answer it. |
 | `{"type":"candidate","node":"media-1","candidate":"candidate:...","mid":"audio"}` | coordinator | One ICE candidate of that media server. |
+| `{"type":"moved","from":"media-1","node":"media-2"}` | coordinator | The media server `from` is gone. Your call now runs on `node`. Drop the connection to `from`. An `offer` from `node` follows. You are still in the room. |
 | `{"type":"peer-joined"}` | coordinator | The other person entered the room. |
 | `{"type":"peer-left"}` | coordinator | The other person left the room. |
 | `{"type":"left"}` | signaling | Your leave was done. |
@@ -86,7 +87,8 @@ Address: `ws://media-1:9000` (and `media-2`, `media-3`), reachable only
 inside Docker. The coordinator connects to each one and keeps retrying once
 a second.
 
-Every message except `hello` names a `room` and a `peer`.
+Every message except `hello`, `heartbeat` and `crash` names a `room` and a
+`peer`.
 
 ### Coordinator to media server
 
@@ -96,12 +98,14 @@ Every message except `hello` names a `room` and a `peer`.
 | `{"type":"answer","room":"demo","peer":"p1","sdp":"..."}` | The browser's SDP answer. |
 | `{"type":"candidate","room":"demo","peer":"p1","candidate":"candidate:...","mid":"audio"}` | One of the browser's ICE candidates. |
 | `{"type":"leave","room":"demo","peer":"p1"}` | Close this peer's connection and forget it. |
+| `{"type":"crash"}` | End your process now, with no cleanup. Only obeyed by a media server started with `ALLOW_CRASH=1`. It exists to show a failure. |
 
 ### Media server to coordinator
 
 | Message | Meaning |
 |---|---|
 | `{"type":"hello","node":"media-1","peers":[{"room":"demo","peer":"p1"}]}` | Sent first on every new connection: who it is, and every peer it holds. |
+| `{"type":"heartbeat"}` | "I am alive." Sent every 250 ms (`HEARTBEAT_MS`). |
 | `{"type":"offer","room":"demo","peer":"p1","sdp":"..."}` | The SDP offer for this peer. |
 | `{"type":"candidate","room":"demo","peer":"p1","candidate":"candidate:...","mid":"audio"}` | One ICE candidate of the media server. |
 | `{"type":"state","room":"demo","peer":"p1","state":"connected"}` | The peer's connection changed state: `connecting`, `connected`, `disconnected`, `failed` or `closed`. |
@@ -115,9 +119,23 @@ Every message except `hello` names a `room` and a `peer`.
   When several are equal, the first in the configured order is taken. The
   second person in a room always goes to the media server of the first.
 - A media server adds and removes peers only when told to.
-- **If a media server's control link closes, the coordinator treats that
-  media server as gone.** Its rooms end, and the people in them are told
-  with `media-lost`. Rooms on other media servers are not touched.
+- **A media server is treated as gone in two cases.** Its control link
+  closes, which is what a dead process looks like. Or nothing arrives from
+  it for 1000 ms (`HEARTBEAT_TIMEOUT_MS`), which is what a frozen process
+  or a cut network looks like. In the second case the coordinator closes
+  the link itself.
+- **The rooms of a media server that is gone are moved.** For each room the
+  coordinator picks another running media server by the placement rule,
+  writes the room with its new media server to Redis, tells every peer
+  `moved`, and sends the new media server a `join` for every peer. From
+  there it is a normal call setup: offer, answer, candidates. The old media
+  server is sent a `leave` for every peer, in case it is still alive.
+- After a move, offers and candidates from the old media server are
+  dropped by the coordinator, and so are answers and candidates meant for
+  it. A browser therefore never gets an old offer after a `moved`.
+- If no other media server is running, or the move cannot be written to
+  Redis, the room ends, and the people in it are told with `media-lost`.
+- Rooms on other media servers are not touched by any of this.
 - **If the coordinator goes away, calls keep running.** Audio does not pass
   through it. A media server that has had no coordinator for 30 seconds
   (`CONTROL_GRACE_SECONDS`) drops its calls, because nobody is left who
@@ -133,12 +151,12 @@ has, and the coordinator compares it with what it has in Redis.
 | A peer in its state that signaling does not list | The browser went away meanwhile. The peer is taken out of its room. |
 | A peer signaling lists that is not in its state | Tells that browser its call was lost (`unavailable`, final). |
 | A peer a media server lists that is not in its state | Sends that media server a `leave` for it. |
-| A room it placed on a media server that the media server does not list | The media server restarted and lost the call. The room ends (`media-lost`). |
+| A room it placed on a media server that the media server does not list | The media server restarted and lost the call while the coordinator could not see it. The room is moved to another media server. |
 
 ## What the page may ask the coordinator
 
 `GET /api/state` on the web server is passed on to the coordinator's
-`/state`. It is the only part of the coordinator a browser can reach.
+`/state`.
 
 ```json
 {"nodes":[{"id":"media-1","up":true,"rooms":1},{"id":"media-2","up":true,"rooms":0},{"id":"media-3","up":true,"rooms":0}],"room":null}
@@ -147,3 +165,17 @@ has, and the coordinator compares it with what it has in Redis.
 With `?room=demo` the answer also says which media server carries that room:
 `"room":{"name":"demo","node":"media-1","people":2}`. Rooms are never
 listed. Only someone who already knows a room's name can ask about it.
+
+`POST /api/crash?room=demo` is passed on to the coordinator's `/crash`. It
+makes the media server that carries that room end its process, and answers
+`{"node":"media-1"}`. It is how the page shows a real failure.
+
+| Answer | Meaning |
+|---|---|
+| 200 | The media server was told to crash. |
+| 403 | The coordinator was not started with `ALLOW_CRASH=1`. |
+| 404 | No call is running in that room. |
+| 429 | The last crash was less than two seconds ago. |
+
+These two addresses are the only parts of the coordinator a browser can
+reach.

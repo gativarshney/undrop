@@ -20,6 +20,9 @@ export type BrowserBound =
   // An SDP offer from the media server `node`. The answer names the same node.
   | { type: "offer"; node: string; sdp: string }
   | { type: "candidate"; node: string; candidate: string; mid: string }
+  // The media server `from` is gone and the call now runs on `node`. An
+  // offer from `node` follows.
+  | { type: "moved"; from: string; node: string }
   | { type: "peer-joined" }
   | { type: "peer-left" }
   | { type: "error"; code: ErrorCode; message: string };
@@ -51,13 +54,22 @@ export type MediaRequest =
   | { type: "join"; room: string; peer: string }
   | { type: "answer"; room: string; peer: string; sdp: string }
   | { type: "candidate"; room: string; peer: string; candidate: string; mid: string }
-  | { type: "leave"; room: string; peer: string };
+  | { type: "leave"; room: string; peer: string }
+  // "End your process now." Only obeyed by a media server started with
+  // ALLOW_CRASH=1. For showing what happens to calls when one dies.
+  | { type: "crash" };
 
 // ---- Media server -> coordinator --------------------------------------------
 
 export type MediaEvent =
   // Sent first on every new connection: who it is and every peer it holds.
   | { type: "hello"; node: string; peers: PeerRef[] }
+  // "I am alive." Sent several times a second.
+  | { type: "heartbeat" }
+  | PeerEvent;
+
+// News from a media server about one peer.
+export type PeerEvent =
   | { type: "offer"; room: string; peer: string; sdp: string }
   | { type: "candidate"; room: string; peer: string; candidate: string; mid: string }
   | { type: "state"; room: string; peer: string; state: string }

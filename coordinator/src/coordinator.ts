@@ -1,4 +1,4 @@
-import type { BrowserBound, ErrorCode, MediaEvent, MediaRequest, PeerRef } from "./protocol";
+import type { BrowserBound, ErrorCode, MediaRequest, PeerEvent, PeerRef } from "./protocol";
 import type { Store } from "./store";
 
 export const MAX_PEERS_PER_ROOM = 2;
@@ -157,24 +157,35 @@ export class Coordinator {
       }
     }
 
-    // We placed a call there that it does not have. It restarted and the
-    // call went with it.
+    // We placed a call there that it does not have. It restarted while we
+    // could not see it, and the call went with it.
     const held = new Set(reported.map((entry) => `${entry.room}/${entry.peer}`));
     for (const room of this.roomsOn(nodeId)) {
       if (room.peers.some((peer) => !held.has(`${room.name}/${peer}`))) {
-        await this.endRoom(room, `Media server ${nodeId} restarted. The call has ended.`);
+        await this.moveRoom(room, "restarted");
       }
     }
   }
 
-  // A media server is gone, and its calls with it.
+  // A media server is gone: its connection closed or it went silent. Every
+  // call it carried is moved to another one.
   async nodeDown(nodeId: string): Promise<void> {
     for (const room of this.roomsOn(nodeId)) {
-      await this.endRoom(room, `Media server ${nodeId} stopped. The call has ended.`);
+      await this.moveRoom(room, "stopped");
     }
   }
 
-  async nodeEvent(nodeId: string, event: Exclude<MediaEvent, { type: "hello" }>): Promise<void> {
+  // Makes the media server that carries a room end its own process. Returns
+  // the name of that media server, or null if the room is not known.
+  crashNodeOf(roomName: string): string | null {
+    const room = this.rooms.get(roomName);
+    if (!room) return null;
+    console.log(`room=${roomName} asked for a crash of ${room.primary}`);
+    this.nodes.get(room.primary)?.send({ type: "crash" });
+    return room.primary;
+  }
+
+  async nodeEvent(nodeId: string, event: PeerEvent): Promise<void> {
     const room = this.roomOn(event.peer, nodeId);
     if (room?.name !== event.room) return; // late news about a peer that has left
 
@@ -217,11 +228,12 @@ export class Coordinator {
 
   // The running media server with the fewest calls. When several are equal,
   // the first in the configured order wins, so placement is predictable.
-  private pickNode(): string | null {
+  // `except` is never chosen.
+  private pickNode(except?: string): string | null {
     let best: string | null = null;
     let fewest = Infinity;
     for (const node of this.nodes.values()) {
-      if (!node.isUp()) continue;
+      if (!node.isUp() || node.id === except) continue;
       const load = this.roomsOn(node.id).length;
       if (load < fewest) {
         best = node.id;
@@ -254,6 +266,43 @@ export class Coordinator {
   // Tells a peer that it is not in a room, and why.
   private turnAway(peer: string, code: ErrorCode, message: string): void {
     this.deliver(peer, { type: "error", code, message }, true);
+  }
+
+  // Moves a call to another media server, because the one that carried it
+  // has lost it. `what` says what happened to that one, for the people in
+  // the call.
+  //
+  // The new media server is told to expect the same people. It then makes
+  // each of them a fresh offer, exactly as it does for a join. Their browsers
+  // drop the dead connection and answer the new one. The people stay in the
+  // room the whole time: nobody has to press anything.
+  private async moveRoom(room: Room, what: string): Promise<void> {
+    const from = room.primary;
+    const to = this.pickNode(from);
+    const node = to === null ? undefined : this.nodes.get(to);
+    if (!node) {
+      await this.endRoom(room, `Media server ${from} ${what} and no other one is running. The call has ended.`);
+      return;
+    }
+
+    // Written down first, as for a join. If it cannot be written, the call
+    // ends here with a clear reason. Moving it anyway would leave a call
+    // that the next coordinator finds on the wrong media server and breaks.
+    const moved: Room = { ...room, primary: to! };
+    if (!(await this.persist(moved))) {
+      await this.endRoom(room, `Media server ${from} ${what} and the move could not be recorded. The call has ended.`);
+      return;
+    }
+    this.rooms.set(room.name, moved);
+    console.log(`room=${room.name} moved from ${from} to ${to} (${from} ${what})`);
+
+    // In case the old one is running and still holds its part of the call.
+    for (const peer of moved.peers) this.nodes.get(from)?.send({ type: "leave", room: room.name, peer });
+
+    for (const peer of moved.peers) {
+      this.deliver(peer, { type: "moved", from, node: to! });
+      node.send({ type: "join", room: room.name, peer });
+    }
   }
 
   private async endRoom(room: Room, message: string): Promise<void> {

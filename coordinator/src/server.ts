@@ -9,6 +9,15 @@ const PORT = Number(process.env.PORT ?? 8082);
 const REDIS_URL = process.env.REDIS_URL ?? "redis://redis:6379";
 // The media servers, as "id=address" pairs separated by commas.
 const MEDIA_NODES = process.env.MEDIA_NODES ?? "media-1=ws://media-1:9000";
+// A media server that says nothing for this long is treated as gone. Media
+// servers send a heartbeat every 250 ms unless told otherwise.
+const HEARTBEAT_TIMEOUT_MS = Number(process.env.HEARTBEAT_TIMEOUT_MS ?? 1000);
+// ALLOW_CRASH=1 switches on "POST /crash?room=name", which makes the media
+// server carrying that room end its process. It is for showing a failure.
+const ALLOW_CRASH = process.env.ALLOW_CRASH === "1";
+// The shortest time between two such crashes, so that the switch cannot be
+// used to keep every media server down.
+const CRASH_PAUSE_MS = 2000;
 
 // ---- One thing at a time ------------------------------------------------------
 //
@@ -56,8 +65,25 @@ function handleSignaling(request: SignalingRequest): Promise<void> | void {
 
 // ---- Servers ----------------------------------------------------------------------
 
+let lastCrashAt = 0;
+
 const http = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://coordinator");
+  const reply = (status: number, body: object) => {
+    response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+    response.end(JSON.stringify(body));
+  };
+
+  // Whoever asks must name the room, and a room name is only known to the
+  // people in that call.
+  if (url.pathname === "/crash" && request.method === "POST") {
+    if (!ALLOW_CRASH) return reply(403, { error: "The crash switch is off on this system." });
+    if (Date.now() - lastCrashAt < CRASH_PAUSE_MS) return reply(429, { error: "Wait a moment before the next crash." });
+    const node = coordinator.crashNodeOf(url.searchParams.get("room") ?? "");
+    if (node === null) return reply(404, { error: "No call is running in that room." });
+    lastCrashAt = Date.now();
+    return reply(200, { node });
+  }
 
   if (url.pathname === "/healthz") {
     response.writeHead(200, { "content-type": "application/json" });
@@ -117,7 +143,7 @@ async function main(): Promise<void> {
 
     nodes.set(
       id,
-      new MediaNode(id, url, {
+      new MediaNode(id, url, HEARTBEAT_TIMEOUT_MS, {
         onHello: (peers) => enqueue(() => coordinator.nodeHello(id, peers)),
         onEvent: (event) => enqueue(() => coordinator.nodeEvent(id, event)),
         onDown: () => enqueue(() => coordinator.nodeDown(id)),
@@ -126,7 +152,10 @@ async function main(): Promise<void> {
   }
 
   http.listen(PORT, () => {
-    console.log(`coordinator listening on port ${PORT}, media servers: ${[...nodes.keys()].join(", ")}`);
+    console.log(
+      `coordinator listening on port ${PORT}, media servers: ${[...nodes.keys()].join(", ")}, ` +
+        `heartbeat limit ${HEARTBEAT_TIMEOUT_MS} ms, crash switch ${ALLOW_CRASH ? "on" : "off"}`,
+    );
   });
 }
 
