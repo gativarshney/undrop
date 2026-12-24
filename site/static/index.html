@@ -10,6 +10,15 @@
     />
     <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#ffd21e" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!-- What a chat or a post shows when somebody shares the link. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://undrop.vercel.app/" />
+    <meta property="og:title" content="Undrop: a call that outlives its server" />
+    <meta property="og:description" content="Kill the server that carries a voice call, and watch the call go on over the next one." />
+    <meta property="og:image" content="https://undrop.vercel.app/preview.png" />
+    <meta property="og:image:alt" content="A cord falls out of a dead server while another server carries the call." />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="preload" href="fonts/archivo-latin-standard-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="styles.css" />
     <!-- Says where this copy of the page finds a backend. See the file. -->
@@ -32,10 +41,15 @@
     <main>
       <section class="hero" aria-labelledby="headline">
         <h1 id="headline">A call that outlives its server.</h1>
-        <p class="lede">
-          A call runs through one audio server while a second one already receives the same audio, so you can kill
-          the first and watch the call move.
-        </p>
+        <div class="pitch">
+          <p class="lede">
+            Kill the server that carries a voice call. A second one already has the same audio and takes over.
+          </p>
+          <p class="actions">
+            <button class="action first only-simulation" id="try-it" type="button">Kill the server</button>
+            <a class="action" href="#measured">Hear the silence</a>
+          </p>
+        </div>
 
         <!-- Only with a backend: the controls of a real call. -->
         <div class="controls only-live">
@@ -64,7 +78,11 @@
         -->
         <div class="stage" id="system" data-mode="simulation">
           <canvas class="lines" aria-hidden="true"></canvas>
-          <p class="stage-mode" id="mode-label">This picture needs JavaScript.</p>
+          <div class="stage-top">
+            <p class="stage-mode" id="mode-label">This picture needs JavaScript.</p>
+            <!-- What is going on at this moment, in one line. -->
+            <p class="caption"></p>
+          </div>
 
           <div
             class="part"
@@ -230,7 +248,10 @@
 
       <section class="measured" id="measured" aria-labelledby="measured-title">
         <h2 id="measured-title">Silence when the server dies</h2>
-        <p class="section-note only-simulation">Pick one to watch it in the picture.</p>
+        <p class="section-note">
+          <span class="only-simulation">Pick a line to watch it in the picture.</span>
+          <b>Hear it</b> plays a tone with a silence of that length cut into it, at real speed. It is not a recording.
+        </p>
 
         <!--
           Each bar runs from the shortest to the longest of 60 measured
@@ -244,6 +265,7 @@
               <span class="case-plot"><i style="left: 0.56%; width: 3.92%"></i><b style="left: 1.6%"></b></span>
               <span class="case-value">20 ms <small>7 to 56</small></span>
             </button>
+            <button class="hear" type="button" data-ms="20" aria-label="Hear it: 20 ms, a crash with a standby">Hear it</button>
           </li>
           <li>
             <button class="case" type="button" data-case="standby-freeze" aria-pressed="false">
@@ -251,6 +273,7 @@
               <span class="case-plot"><i style="left: 8%; width: 4.8%"></i><b style="left: 10.4%"></b></span>
               <span class="case-value">130 ms <small>100 to 160</small></span>
             </button>
+            <button class="hear" type="button" data-ms="130" aria-label="Hear it: 130 ms, a freeze with a standby">Hear it</button>
           </li>
           <li>
             <button class="case" type="button" data-case="plain-crash" aria-pressed="false">
@@ -258,6 +281,7 @@
               <span class="case-plot"><i style="left: 13.52%; width: 35.68%"></i><b style="left: 16.88%"></b></span>
               <span class="case-value">211 ms <small>169 to 615</small></span>
             </button>
+            <button class="hear" type="button" data-ms="211" aria-label="Hear it: 211 ms, a crash without a standby">Hear it</button>
           </li>
           <li>
             <button class="case" type="button" data-case="plain-freeze" aria-pressed="false">
@@ -265,6 +289,7 @@
               <span class="case-plot"><i style="left: 73.52%; width: 24.08%"></i><b style="left: 84.8%"></b></span>
               <span class="case-value">1060 ms <small>919 to 1220</small></span>
             </button>
+            <button class="hear" type="button" data-ms="1060" aria-label="Hear it: 1060 ms, a freeze without a standby">Hear it</button>
           </li>
         </ol>
         <p class="axis" aria-hidden="true">
@@ -287,7 +312,7 @@
       <section class="checked" id="checked" aria-labelledby="checked-title">
         <h2 id="checked-title">14 checks, run against the real containers</h2>
         <p class="section-note">
-          Last full run 24 December 2026: 14 of 14. <span class="key">Marked</span> ones break a real
+          Last full run 25 December 2026: 14 of 14. <span class="key">Marked</span> ones break a real
           part.
         </p>
         <ul class="checks">

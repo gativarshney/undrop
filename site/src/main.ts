@@ -6,6 +6,7 @@
 // and says so.
 
 import { findBackend } from "./backend.js";
+import { startHearing } from "./hear.js";
 import { startLive } from "./live.js";
 import { Scene } from "./scene.js";
 import { startSimulation } from "./simulation.js";
@@ -20,6 +21,8 @@ const scene = new Scene(
 // "?simulation" shows the simulation even where a backend is running.
 const backend = new URLSearchParams(location.search).has("simulation") ? null : findBackend();
 document.body.dataset.mode = backend === null ? "simulation" : "live";
+
+startHearing();
 
 if (backend === null) {
   startSimulation(scene);

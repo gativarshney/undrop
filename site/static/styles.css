@@ -132,12 +132,51 @@ h1 {
   letter-spacing: -0.045em;
 }
 
+.pitch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 40px;
+  margin-top: clamp(14px, 1.7vw, 24px);
+}
 .lede {
-  max-width: 76ch;
-  margin: clamp(12px, 1.5vw, 20px) 0 0;
-  font-size: clamp(17px, 1.5vw, 21px);
-  line-height: 1.35;
+  flex: 1 1 420px;
+  max-width: 50ch;
+  margin: 0;
+  font-size: clamp(18px, 1.7vw, 24px);
+  line-height: 1.3;
   text-wrap: pretty;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+}
+.action {
+  padding: 13px 24px 15px;
+  background: none;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+}
+.action.first {
+  background: var(--gone);
+  border-color: var(--gone);
+  color: #fff;
+}
+.action:hover {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--ground);
 }
 
 /* ---- The controls of a real call --------------------------------------------- */
@@ -249,6 +288,7 @@ body[data-reach="none"] .status {
   row-gap: 26px;
   margin-top: clamp(22px, 3vw, 38px);
   padding-top: 48px;
+  scroll-margin-top: 16px;
 }
 
 .stage canvas {
@@ -262,11 +302,24 @@ body[data-reach="none"] .status {
   z-index: 2;
 }
 
+/* It has a fixed height, so nothing moves when the line changes. */
+.stage-top {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px 18px;
+  height: 34px;
+}
+.caption {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+}
 /* Says, always, whether this is the real system or a simulation. */
 .stage-mode {
-  position: absolute;
-  top: 0;
-  left: 0;
+  flex: none;
   margin: 0;
   padding: 4px 10px 5px;
   background: var(--ink);
@@ -717,6 +770,28 @@ h2 {
   padding: 0;
   list-style: none;
 }
+.cases li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px;
+  align-items: center;
+  gap: 24px;
+  border-top: 2px solid #4a463a;
+}
+.hear {
+  min-height: 48px;
+  padding: 0 8px 2px;
+  background: none;
+  border: 2px solid var(--ground);
+  border-radius: 0;
+  color: var(--ground);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hear:hover {
+  background: var(--ground);
+  color: var(--ink);
+}
 .case {
   display: grid;
   grid-template-columns: 180px minmax(0, 1fr) 210px;
@@ -726,7 +801,6 @@ h2 {
   padding: 14px 0;
   background: none;
   border: 0;
-  border-top: 2px solid #4a463a;
   color: inherit;
   font: inherit;
   text-align: left;
@@ -793,6 +867,8 @@ h2 {
   grid-template-columns: 180px minmax(0, 1fr) 210px;
   gap: 20px;
   margin: 0;
+  /* The width of the buttons next to the rows, and the space before them. */
+  padding-right: 128px;
   font-size: 15px;
 }
 .axis-scale {
@@ -906,7 +982,9 @@ h2 {
 }
 
 /* Without JavaScript there is nothing to pick or to play. */
-body:not([data-mode]) .section-note.only-simulation {
+body:not([data-mode]) .measured .section-note,
+body:not([data-mode]) .actions,
+body:not([data-mode]) .hear {
   display: none;
 }
 body:not([data-mode]) .case {
@@ -924,6 +1002,18 @@ body:not([data-mode]) .case {
   .card,
   .legend {
     min-height: 92px;
+  }
+}
+
+/* The line that says what is going on stands under the label. */
+@media (max-width: 1180px) {
+  .stage {
+    padding-top: 80px;
+  }
+  .stage-top {
+    flex-direction: column;
+    align-items: flex-start;
+    height: 68px;
   }
 }
 
@@ -953,7 +1043,13 @@ body:not([data-mode]) .case {
   .stage {
     grid-template-columns: 38px minmax(44px, 1fr) minmax(146px, 156px) minmax(44px, 1fr) 38px;
     row-gap: 20px;
-    padding-top: 46px;
+    padding-top: 112px;
+  }
+  .stage-top {
+    height: 104px;
+  }
+  .caption {
+    font-size: 18px;
   }
   .stage-mode {
     font-size: 13.5px;
@@ -1087,8 +1183,20 @@ body:not([data-mode]) .case {
   .case-value {
     font-size: 32px;
   }
+  .cases li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding-bottom: 16px;
+  }
   .axis {
     display: block;
+    padding-right: 0;
+  }
+  .action {
+    flex: 1 0 auto;
+    padding-inline: 14px;
+    font-size: 17px;
+    text-align: center;
   }
   .checks,
   .tags {

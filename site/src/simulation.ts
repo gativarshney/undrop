@@ -235,15 +235,14 @@ export function startSimulation(scene: Scene): void {
     setUp();
   }
 
-  for (const chip of chips) {
-    chip.addEventListener("click", () => {
-      choose(chip);
-      // The picture is further up the page. Show the running call for a
-      // moment, then let its media server fail.
-      document.getElementById("system")!.scrollIntoView({ block: "start" });
-      after(LOOK_FIRST_MS, fail);
-    });
+  // Shows the running call for a moment, then lets its media server fail.
+  function demonstrate(chip: HTMLButtonElement): void {
+    choose(chip);
+    document.getElementById("system")!.scrollIntoView({ block: "start" });
+    after(LOOK_FIRST_MS, fail);
   }
+  for (const chip of chips) chip.addEventListener("click", () => demonstrate(chip));
+  document.getElementById("try-it")!.addEventListener("click", () => demonstrate(chips[0]!));
   kill.addEventListener("click", fail);
 
   // Heartbeats, and the growing silence of a media server that sends none.

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- A plugged cord: the mark the picture uses for a connection in use. -->
+  <rect width="32" height="32" fill="#ffd21e" />
+  <path d="M0 12h12v8H0z" fill="#14120b" />
+  <circle cx="17" cy="16" r="10" fill="#14120b" />
+  <circle cx="17" cy="16" r="3.5" fill="#ffd21e" />
+</svg>

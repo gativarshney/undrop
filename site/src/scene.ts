@@ -77,6 +77,7 @@ export class Scene {
   private readonly nowLines = new Map<string, string>();
   private readonly card: HTMLElement;
   private readonly said: HTMLElement;
+  private readonly caption: HTMLElement;
   private opened: HTMLElement | null = null;
   private pinned = false;
   private entries: Entry[] = [];
@@ -95,6 +96,7 @@ export class Scene {
     this.flow.onMeasured = () => this.placeGap();
     this.card = root.querySelector<HTMLElement>(".card")!;
     this.said = root.querySelector<HTMLElement>(".said")!;
+    this.caption = root.querySelector<HTMLElement>(".caption")!;
     this.serverParts = [...root.querySelectorAll<HTMLElement>("[data-part^='server-']")];
     this.ears = [...root.querySelectorAll<HTMLElement>(".ears li")];
 
@@ -192,6 +194,26 @@ export class Scene {
     this.kill.hidden = !carrying;
 
     if (this.opened) this.fill(this.opened);
+    this.caption.textContent = this.now();
+  }
+
+  // What is going on, in one line for somebody who sees the picture for the
+  // first time.
+  private now(): string {
+    const { you, other, coordinator, servers, primary, standby, standbyReady, playing } = this.state;
+    if (you === "asking") return "Waiting for you to allow the microphone.";
+    if (you === "connecting") return "Connecting you.";
+    if (you === "away") {
+      if (!coordinator || servers.length === 0) return "";
+      return `No call yet. ${servers.filter((server) => server.up).length} of ${servers.length} audio servers are running.`;
+    }
+    if (!other) return "You are alone in this room.";
+    if (playing === null || !this.flowing.get(playing)?.in) return "Silence. No audio gets through.";
+    if (playing !== primary) return `${playing} took over. No audio came from ${primary}.`;
+    if (standby === null) return `${playing} carries the call. No server stands by.`;
+    return standbyReady
+      ? `${playing} carries the call. ${standby} has the same audio, ready to take over.`
+      : `${playing} carries the call. ${standby} is getting ready to stand by.`;
   }
 
   // Whether audio is moving on the connection to one media server.
@@ -199,6 +221,7 @@ export class Scene {
     this.flowing.set(server, flowing);
     const known = this.state.servers.find((candidate) => candidate.id === server);
     if (known) this.flow.setAudio(this.part(server), { look: this.look(known), ...flowing });
+    this.caption.textContent = this.now();
   }
 
   // The coordinator got a heartbeat from this media server.

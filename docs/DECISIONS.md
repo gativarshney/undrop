@@ -1345,3 +1345,32 @@ Replaced by "The page looks like a telephone exchange".
 - **Why:** a cord that moves without a reason would be decoration. It
   still does not show single packets, because the browser does not report
   them.
+
+### 2026-12-25: One button and one line of words lead through the page
+
+- **Chosen:** the first screen says in two sentences what happens and has
+  one red button that does it. A line above the picture says what is going
+  on at this moment. It is worked out from the same state as the picture,
+  so it is true for the real system and for the simulation.
+- **Rejected:** a guided tour, and more text around the picture.
+- **Why:** the button that kills a server was only inside the picture, and
+  a first visitor had to understand the picture to find it.
+
+### 2026-12-25: The measured silences can be heard
+
+- **Chosen:** each measured case has a button that plays a steady tone with
+  a silence of that length cut into it, at real speed. The browser makes
+  the sound. The page says that it is not a recording. Rendered and
+  counted, the silences were 20, 130, 211 and 1060 ms long.
+- **Rejected:** a recorded call, and speech.
+- **Why:** 20 and 1060 ms are only numbers until one hears them. A real
+  call also has the browser's repair of short gaps, which was never
+  measured, so a sound that looks like a call would claim too much.
+
+### 2026-12-25: A picture for shared links
+
+- **Chosen:** `site/static/preview.png`, a photo of the page itself during
+  the simulation, and an icon for the browser tab.
+- **Rejected:** making the picture during the build.
+- **Why:** it would need a browser in the build. The picture must be taken
+  again by hand when the look of the page changes.
