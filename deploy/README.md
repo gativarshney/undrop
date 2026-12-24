@@ -192,6 +192,8 @@ Not verified:
 - Anything on a real machine with a real address: the certificate from
   Let's Encrypt, the provider's firewall, audio across the internet, and
   how the machine's own firewall treats Docker's ports.
+- The public page on its own address using this backend from end to end.
+  Only the header that allows it was checked.
 - Whether 1 GB of memory with swap is enough to build, and how long it
   takes.
 - Callers behind strict firewalls.
