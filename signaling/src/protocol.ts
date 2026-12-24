@@ -4,7 +4,8 @@
 // ---- Browser -> signaling -------------------------------------------------
 
 export type BrowserMessage =
-  | { type: "join"; room: string }
+  // `warm` asks for a standby: a second media server with a ready connection.
+  | { type: "join"; room: string; warm?: boolean }
   // `node` names the media server whose offer is being answered.
   | { type: "answer"; node: string; sdp: string }
   | { type: "candidate"; node: string; candidate: string; mid: string }
@@ -31,7 +32,7 @@ export interface PeerRef {
 export type CoordinatorRequest =
   // Sent first on every new connection: every peer signaling still holds.
   | { type: "hello"; peers: PeerRef[] }
-  | { type: "join"; room: string; peer: string }
+  | { type: "join"; room: string; peer: string; warm: boolean }
   | { type: "answer"; room: string; peer: string; node: string; sdp: string }
   | { type: "candidate"; room: string; peer: string; node: string; candidate: string; mid: string }
   | { type: "leave"; room: string; peer: string };

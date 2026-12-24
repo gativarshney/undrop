@@ -54,7 +54,7 @@ function handleSignaling(request: SignalingRequest): Promise<void> | void {
     case "hello":
       return coordinator.signalingHello(request.peers);
     case "join":
-      return coordinator.join(request.room, request.peer);
+      return coordinator.join(request.room, request.peer, request.warm === true);
     case "leave":
       return coordinator.leave(request.peer);
     case "answer":

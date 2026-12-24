@@ -80,6 +80,7 @@ test("the second person goes to the media server of the first", async () => {
     room: "b",
     peerId: "b2",
     node: "media-2",
+    standby: null,
     others: 1,
   });
   assert.equal(last("b1", "peer-joined")?.message.type, "peer-joined");
@@ -295,4 +296,162 @@ test("a media server is told to drop a peer nobody knows", async () => {
   const { coordinator, nodes } = setUp();
   await coordinator.nodeHello("media-2", [{ room: "old", peer: "ghost" }]);
   assert.deepEqual(nodes.get("media-2")!.sent, [{ type: "leave", room: "old", peer: "ghost" }]);
+});
+
+// ---- Warm rooms: a second media server holds a ready connection ----------------
+
+test("a warm room gets a primary and a standby on two different media servers", async () => {
+  const { coordinator, store, nodes, last } = setUp();
+  await coordinator.join("a", "a1", true);
+
+  assert.deepEqual(store.rooms.get("a"), { name: "a", primary: "media-1", warm: true, standby: "media-2", peers: ["a1"] });
+  assert.deepEqual(last("a1", "joined")?.message, {
+    type: "joined",
+    room: "a",
+    peerId: "a1",
+    node: "media-1",
+    standby: "media-2",
+    others: 0,
+  });
+  // Both are told to expect this person, and each will make an offer.
+  assert.deepEqual(nodes.get("media-1")!.sent, [{ type: "join", room: "a", peer: "a1" }]);
+  assert.deepEqual(nodes.get("media-2")!.sent, [{ type: "join", room: "a", peer: "a1" }]);
+  assert.deepEqual(nodes.get("media-3")!.sent, []);
+});
+
+test("the second person in a warm room is joined on both, whatever they asked for", async () => {
+  const { coordinator, nodes, last } = setUp();
+  await coordinator.join("a", "a1", true);
+  await coordinator.join("a", "a2", false);
+
+  const joined = last("a2", "joined")?.message;
+  assert.equal(joined?.type === "joined" && joined.standby, "media-2");
+  assert.deepEqual(nodes.get("media-1")!.sent.at(-1), { type: "join", room: "a", peer: "a2" });
+  assert.deepEqual(nodes.get("media-2")!.sent.at(-1), { type: "join", room: "a", peer: "a2" });
+});
+
+test("a room that did not ask for a standby has none", async () => {
+  const { coordinator, store, nodes } = setUp();
+  await coordinator.join("a", "a1", false);
+  assert.equal(store.rooms.get("a")?.standby, null);
+  assert.deepEqual(nodes.get("media-2")!.sent, []);
+});
+
+test("being a standby counts as work when the next room is placed", async () => {
+  const { coordinator, store } = setUp();
+  await coordinator.join("a", "a1", true); // media-1 carries it, media-2 stands by
+  await coordinator.join("b", "b1", true);
+
+  // media-3 has nothing to do. Of the other two, media-1 comes first.
+  assert.equal(store.rooms.get("b")?.primary, "media-3");
+  assert.equal(store.rooms.get("b")?.standby, "media-1");
+});
+
+test("when the primary stops, the standby takes over without being told to join", async () => {
+  const env = setUp();
+  const { coordinator, store, nodes, last, delivered } = env;
+  await coordinator.join("a", "a1", true);
+  await coordinator.join("a", "a2", true);
+  nodes.get("media-2")!.sent.length = 0;
+  delivered.length = 0;
+
+  await stop(env, "media-1");
+
+  // The old standby carries the call now, and media-3 is the new standby.
+  assert.deepEqual(store.rooms.get("a"), {
+    name: "a",
+    primary: "media-2",
+    warm: true,
+    standby: "media-3",
+    peers: ["a1", "a2"],
+  });
+  for (const peer of ["a1", "a2"]) {
+    assert.deepEqual(last(peer, "moved")?.message, { type: "moved", from: "media-1", node: "media-2" });
+    assert.deepEqual(last(peer, "standby")?.message, { type: "standby", node: "media-3" });
+  }
+  // media-2 already holds both people. Nothing is sent to it.
+  assert.deepEqual(nodes.get("media-2")!.sent, []);
+  assert.deepEqual(nodes.get("media-3")!.sent, [
+    { type: "join", room: "a", peer: "a1" },
+    { type: "join", room: "a", peer: "a2" },
+  ]);
+  assert.equal(delivered.some((entry) => entry.final), false);
+});
+
+test("when the standby stops, the call is not touched and gets a new standby", async () => {
+  const env = setUp();
+  const { coordinator, store, nodes, last } = env;
+  await coordinator.join("a", "a1", true);
+
+  await stop(env, "media-2");
+
+  assert.equal(store.rooms.get("a")?.primary, "media-1");
+  assert.equal(store.rooms.get("a")?.standby, "media-3");
+  assert.equal(last("a1", "moved"), undefined);
+  assert.deepEqual(last("a1", "standby")?.message, { type: "standby", node: "media-3" });
+  assert.deepEqual(nodes.get("media-3")!.sent, [{ type: "join", room: "a", peer: "a1" }]);
+});
+
+test("offers and answers are passed for the primary and the standby, and for nobody else", async () => {
+  const { coordinator, nodes, last, delivered } = setUp();
+  await coordinator.join("a", "a1", true);
+
+  await coordinator.nodeEvent("media-2", { type: "offer", room: "a", peer: "a1", sdp: "from the standby" });
+  assert.deepEqual(last("a1", "offer")?.message, { type: "offer", node: "media-2", sdp: "from the standby" });
+  coordinator.answer("a1", "media-2", "to the standby");
+  assert.deepEqual(nodes.get("media-2")!.sent.at(-1), { type: "answer", room: "a", peer: "a1", sdp: "to the standby" });
+
+  const before = delivered.length;
+  await coordinator.nodeEvent("media-3", { type: "offer", room: "a", peer: "a1", sdp: "from a stranger" });
+  assert.equal(delivered.length, before);
+  coordinator.answer("a1", "media-3", "to a stranger");
+  assert.deepEqual(nodes.get("media-3")!.sent, []);
+});
+
+test("a warm room that lost its last spare gets one when a media server comes back", async () => {
+  const env = setUp();
+  const { coordinator, store, nodes, last } = env;
+  nodes.get("media-3")!.up = false;
+  await coordinator.join("a", "a1", true); // media-1 carries it, media-2 stands by
+
+  await stop(env, "media-1");
+  // Only media-2 is left. It carries the call, and there is no standby.
+  assert.equal(store.rooms.get("a")?.primary, "media-2");
+  assert.equal(store.rooms.get("a")?.standby, null);
+  assert.deepEqual(last("a1", "standby")?.message, { type: "standby", node: null });
+
+  // media-3 comes back, empty.
+  nodes.get("media-3")!.up = true;
+  await coordinator.nodeHello("media-3", []);
+  assert.equal(store.rooms.get("a")?.standby, "media-3");
+  assert.deepEqual(last("a1", "standby")?.message, { type: "standby", node: "media-3" });
+  assert.deepEqual(nodes.get("media-3")!.sent, [{ type: "join", room: "a", peer: "a1" }]);
+});
+
+test("a new coordinator knows the standby of every warm call", async () => {
+  const first = setUp();
+  await first.coordinator.join("a", "a1", true);
+
+  const second = setUp(first.store);
+  await second.coordinator.load();
+  const everyone = [{ room: "a", peer: "a1" }];
+  await second.coordinator.signalingHello(everyone);
+  await second.coordinator.nodeHello("media-1", everyone);
+  await second.coordinator.nodeHello("media-2", everyone);
+  assert.equal(second.delivered.length, 0, "nobody in the call may notice the restart");
+
+  // It still treats media-2 as part of the call.
+  second.coordinator.answer("a1", "media-2", "late answer");
+  assert.deepEqual(second.nodes.get("media-2")!.sent, [{ type: "answer", room: "a", peer: "a1", sdp: "late answer" }]);
+});
+
+test("a standby that restarted and came back empty is simply told again", async () => {
+  const { coordinator, store, nodes, last } = setUp();
+  await coordinator.join("a", "a1", true);
+  nodes.get("media-2")!.sent.length = 0;
+
+  await coordinator.nodeHello("media-2", []);
+  assert.equal(store.rooms.get("a")?.standby, "media-2");
+  assert.deepEqual(nodes.get("media-2")!.sent, [{ type: "join", room: "a", peer: "a1" }]);
+  assert.equal(last("a1", "moved"), undefined);
 });

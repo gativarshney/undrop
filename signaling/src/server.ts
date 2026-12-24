@@ -66,7 +66,7 @@ function handleBrowserMessage(client: Client, raw: string): void {
 
   switch (message?.type) {
     case "join":
-      join(client, message.room);
+      join(client, message.room, message.warm === true);
       return;
     case "leave":
       leave(client);
@@ -81,7 +81,7 @@ function handleBrowserMessage(client: Client, raw: string): void {
   }
 }
 
-function join(client: Client, room: unknown): void {
+function join(client: Client, room: unknown, warm: boolean): void {
   if (client.room !== null) {
     sendError(client, "already-joined", "You are already in a room. Leave it first.");
     return;
@@ -101,7 +101,7 @@ function join(client: Client, room: unknown): void {
   peers.set(peerId, client);
 
   // The coordinator answers with "joined", or with an error that ends it.
-  coordinator.send({ type: "join", room, peer: peerId });
+  coordinator.send({ type: "join", room, peer: peerId, warm });
 }
 
 // Takes the client out of its room, if it is in one. Called for a "leave"

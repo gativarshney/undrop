@@ -14,15 +14,20 @@ export interface PeerRef {
 export type ErrorCode = "room-full" | "unavailable" | "media-lost" | "media-error";
 
 export type BrowserBound =
-  // `node` is the media server that carries the call.
+  // `node` is the media server that carries the call. `standby` is the one
+  // that holds a second, ready connection, or null if there is none.
   // `others` is how many people were already in the room (0 or 1).
-  | { type: "joined"; room: string; peerId: string; node: string; others: number }
+  | { type: "joined"; room: string; peerId: string; node: string; standby: string | null; others: number }
   // An SDP offer from the media server `node`. The answer names the same node.
   | { type: "offer"; node: string; sdp: string }
   | { type: "candidate"; node: string; candidate: string; mid: string }
-  // The media server `from` is gone and the call now runs on `node`. An
-  // offer from `node` follows.
+  // The media server `from` is gone and the call now runs on `node`. If
+  // `node` was the standby, the browser already has a connection to it.
+  // Otherwise an offer from `node` follows.
   | { type: "moved"; from: string; node: string }
+  // The standby is now `node`, and an offer from it follows. Null: the
+  // call has no standby at the moment.
+  | { type: "standby"; node: string | null }
   | { type: "peer-joined" }
   | { type: "peer-left" }
   | { type: "error"; code: ErrorCode; message: string };
@@ -32,7 +37,8 @@ export type BrowserBound =
 export type SignalingRequest =
   // Sent first on every new connection: every peer signaling still holds.
   | { type: "hello"; peers: PeerRef[] }
-  | { type: "join"; room: string; peer: string }
+  // `warm` asks for a standby. It counts only for the first person in a room.
+  | { type: "join"; room: string; peer: string; warm: boolean }
   | { type: "answer"; room: string; peer: string; node: string; sdp: string }
   | { type: "candidate"; room: string; peer: string; node: string; candidate: string; mid: string }
   | { type: "leave"; room: string; peer: string };

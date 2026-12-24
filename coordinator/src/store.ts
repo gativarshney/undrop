@@ -5,7 +5,7 @@ import type { Room } from "./coordinator";
 // coordinator process. One Redis string per room, holding the room as JSON,
 // plus one Redis set with the names of all rooms.
 //
-//   undrop:room:<name>   {"name":"demo","epoch":1,"primary":"media-1","peers":["..."]}
+//   undrop:room:<name>   {"name":"demo","primary":"media-1","warm":true,"standby":"media-2","peers":["..."]}
 //   undrop:rooms         the set of room names
 //
 // The coordinator is the only writer.

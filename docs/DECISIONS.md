@@ -857,3 +857,100 @@ was rejected, and why. Newest entries are at the bottom of each section.
   Saying so is more useful than a merged number that looks stable. The
   page shows only shortest, median and longest, in plain words, because it
   is for people who do not read percentiles.
+
+## A standby media server for every call
+
+### 2026-12-24: The standby is a complete second connection on a second media server
+
+- **Chosen:** a warm room has two media servers. Every person in it has a
+  full WebRTC connection to each: keys agreed, audio flowing. Both media
+  servers forward the audio. When the primary fails there is nothing left
+  to set up.
+- **Rejected:** keeping only an offer ready. Opening the second connection
+  but sending no audio over it until it is needed. A second connection to
+  the same media server.
+- **Why:** the measurement of the cold reconnect showed where the time
+  goes: about 160 ms to build a connection, even on one machine, and up to
+  a second to notice a frozen server. A ready offer saves almost none of
+  the first and none of the second. A connected but silent standby saves
+  the first, but then nobody can tell from the standby whether it works,
+  and the switch needs both people to start sending at the same moment.
+  With audio flowing on both, each browser can see for itself which one is
+  alive and switch alone. A second connection to the same server does not
+  survive that server. The price is that everything is sent and received
+  twice. That price is measured and written down in `RESULTS.md`.
+
+### 2026-12-24: A room is warm or not, and the first person decides
+
+- **Chosen:** `join` carries `warm: true` or `false`. It counts only when
+  it creates the room. Everyone who joins later gets what the room has.
+- **Rejected:** each person choosing for themselves. Every room warm,
+  with no way to switch it off. A setting on the server only.
+- **Why:** the standby media server forwards audio between the two people,
+  so it is only useful if both are connected to it. One warm person in a
+  cold room would have a standby that carries nothing. A switch is needed
+  because the comparison of cold against warm must run on the same build,
+  one after the other, and because the cold tests must stay cold. Making
+  it part of `join` keeps it visible in the protocol.
+
+### 2026-12-24: The standby is picked like a primary, and counts as work
+
+- **Chosen:** the standby is the least busy running media server other
+  than the primary. A media server's load is the number of rooms it works
+  for, as primary or as standby.
+- **Rejected:** a fixed partner for each media server (1 backs 2, 2 backs
+  3, 3 backs 1). Counting only the rooms a media server carries.
+- **Why:** a standby receives and forwards exactly the same audio as a
+  primary, so it is the same work. Not counting it would put the next
+  call on a server that is already busy as someone's standby. A fixed
+  partner fails badly: when one server dies, all of its calls land on one
+  other server, and that one also loses all its own standbys.
+
+### 2026-12-24: A media server is not told whether it is primary or standby
+
+- **Chosen:** the coordinator sends the standby the same `join` messages
+  as the primary. The C++ media server did not change at all for this.
+- **Rejected:** a `standby` flag on `join`, so that a standby could save
+  work, for example by not forwarding until it is promoted.
+- **Why:** a standby that behaves differently has to be switched over when
+  it is promoted, and that switch is one more message that can be late or
+  lost at the worst moment. If both do the same thing all the time,
+  promotion is only a decision in the coordinator. It also means the
+  standby path is exercised by every packet of every call, not only when
+  something breaks.
+
+### 2026-12-24: Promoting the standby, and what happens to the room after
+
+- **Chosen:** when the primary of a warm room is gone and its standby is
+  running, the coordinator writes the room with the standby as primary to
+  Redis and tells both people `moved`. Then it gives the room a new
+  standby from the media servers that are left, never the one that just
+  failed. If the standby fails instead, the call is not touched and the
+  room gets a new standby. If no media server is free, the room goes on
+  without one, and gets one when a media server comes back. If a new
+  standby cannot be written to Redis, the room goes on without one.
+- **Rejected:** leaving a room without a standby after it used its first
+  one. Ending a call whose standby cannot be recorded. Giving the role
+  back to the old primary when it returns.
+- **Why:** a room that survived one failure should survive the next one
+  too, and the test crashes two primaries in a row to prove it. A missing
+  standby is a missing safety net, not a broken call, so it must never
+  end one. That is different from a move of the primary, where an
+  unrecorded move still ends the call. Moving a call back to a returned
+  server would interrupt it a second time for nothing.
+
+### 2026-12-24: Only the coordinator names the primary
+
+- **Chosen:** a browser may play its standby's audio whenever it likes,
+  but the room has a new primary only when the coordinator says `moved`.
+  There is still no version number on these messages.
+- **Rejected:** letting a browser announce "I switched", and the
+  coordinator following it. Media servers agreeing between themselves.
+- **Why:** which audio a browser plays is private to that browser. Both
+  connections carry the same call, so two people playing different ones
+  still hear each other. That makes the browser's own switch safe without
+  any agreement. The role of primary matters for other things: who gets
+  crashed by the crash switch, where a third person is refused, what a
+  restarted coordinator reads from Redis. Those have one writer, which
+  handles one message at a time, so there is still nothing for a version
+  number to order.

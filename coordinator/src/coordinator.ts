@@ -15,6 +15,11 @@ export interface Room {
   name: string;
   // The media server that carries the call.
   primary: string;
+  // True if the people in this room asked for a second, ready connection.
+  warm: boolean;
+  // The media server that holds that second connection, or null if the room
+  // is not warm or no other media server is running right now.
+  standby: string | null;
   // The peer IDs of the people in the room.
   peers: string[];
 }
@@ -33,7 +38,7 @@ export interface NodeLink {
 // the peer is out of its room.
 export type Deliver = (peer: string, message: BrowserBound, final?: boolean) => void;
 
-// Decides which media server carries each call, and remembers it.
+// Decides which media servers carry each call, and remembers it.
 //
 // Nothing in this class touches a socket. Everything it needs from the
 // outside is handed to it, so its rules can be tested without a network.
@@ -61,7 +66,9 @@ export class Coordinator {
 
   // ---- Requests from browsers, by way of signaling ----------------------------
 
-  async join(roomName: string, peer: string): Promise<void> {
+  // `warm` asks for a second, ready connection. It only counts for the first
+  // person: a room is warm or not for everyone in it.
+  async join(roomName: string, peer: string, warm = false): Promise<void> {
     const existing = this.rooms.get(roomName);
     if (existing && existing.peers.length >= MAX_PEERS_PER_ROOM) {
       this.turnAway(peer, "room-full", `Room "${roomName}" already has two people. Try another room name.`);
@@ -69,8 +76,8 @@ export class Coordinator {
     }
 
     // The second person goes where the first one is. A new room goes to the
-    // media server with the fewest calls.
-    const primary = existing?.primary ?? this.pickNode();
+    // media server with the least to do.
+    const primary = existing?.primary ?? this.pickNode([]);
     const node = primary === null ? undefined : this.nodes.get(primary);
     if (!node?.isUp()) {
       this.turnAway(peer, "unavailable", "No media server is running right now. Try again in a moment.");
@@ -79,25 +86,31 @@ export class Coordinator {
 
     // Written down first, acted on second. A call that exists but is not in
     // the store would be lost by a restart of the coordinator.
-    const room: Room = { name: roomName, primary: node.id, peers: [...(existing?.peers ?? []), peer] };
+    const room: Room = existing
+      ? { ...existing, peers: [...existing.peers, peer] }
+      : { name: roomName, primary: node.id, warm, standby: warm ? this.pickNode([node.id]) : null, peers: [peer] };
     if (!(await this.persist(room))) {
       this.turnAway(peer, "unavailable", "The call could not be recorded. Try again in a moment.");
       return;
     }
     this.remember(room);
-    console.log(`room=${roomName} peer=${peer} joined on ${node.id} (${room.peers.length} in room)`);
+    console.log(
+      `room=${roomName} peer=${peer} joined on ${room.primary}` +
+        `${room.standby ? `, standby ${room.standby}` : ""} (${room.peers.length} in room)`,
+    );
 
     this.deliver(peer, {
       type: "joined",
       room: roomName,
       peerId: peer,
-      node: node.id,
+      node: room.primary,
+      standby: room.standby,
       others: room.peers.length - 1,
     });
     for (const other of existing?.peers ?? []) this.deliver(other, { type: "peer-joined" });
 
-    // The media server answers with an offer for this peer.
-    node.send({ type: "join", room: roomName, peer });
+    // Each media server answers with an offer for this peer.
+    for (const id of this.nodesOf(room)) this.nodes.get(id)?.send({ type: "join", room: roomName, peer });
   }
 
   // Takes a peer out of its room. With `problem`, the peer did not ask for
@@ -118,7 +131,7 @@ export class Coordinator {
     await this.persist(next);
     console.log(`room=${room.name} peer=${peer} left (${others.length} in room)`);
 
-    this.nodes.get(room.primary)?.send({ type: "leave", room: room.name, peer });
+    for (const id of this.nodesOf(room)) this.nodes.get(id)?.send({ type: "leave", room: room.name, peer });
     if (problem) this.deliver(peer, { type: "error", ...problem }, true);
     for (const other of others) this.deliver(other, { type: "peer-left" });
   }
@@ -160,7 +173,7 @@ export class Coordinator {
     // It holds a peer we did not place there, or that has left since.
     for (const { room, peer } of reported) {
       const known = this.rooms.get(room);
-      if (known?.primary !== nodeId || !known.peers.includes(peer)) {
+      if (!known || !this.nodesOf(known).includes(nodeId) || !known.peers.includes(peer)) {
         node.send({ type: "leave", room, peer });
       }
     }
@@ -168,18 +181,28 @@ export class Coordinator {
     // We placed a call there that it does not have. It restarted while we
     // could not see it, and the call went with it.
     const held = new Set(reported.map((entry) => `${entry.room}/${entry.peer}`));
-    for (const room of this.roomsOn(nodeId)) {
-      if (room.peers.some((peer) => !held.has(`${room.name}/${peer}`))) {
-        await this.moveRoom(room, "restarted");
+    for (const room of [...this.rooms.values()]) {
+      const missing = room.peers.filter((peer) => !held.has(`${room.name}/${peer}`));
+      if (missing.length === 0) continue;
+      if (room.primary === nodeId) {
+        await this.replacePrimary(room, "restarted");
+      } else if (room.standby === nodeId) {
+        // It is running and it is only the spare. It is simply told again.
+        for (const peer of missing) node.send({ type: "join", room: room.name, peer });
       }
+    }
+
+    // A media server that is back can be the spare of rooms that have none.
+    for (const room of [...this.rooms.values()]) {
+      if (room.warm && room.standby === null && room.primary !== nodeId) await this.giveStandby(room);
     }
   }
 
-  // A media server is gone: its connection closed or it went silent. Every
-  // call it carried is moved to another one.
+  // A media server is gone: its connection closed or it went silent.
   async nodeDown(nodeId: string): Promise<void> {
-    for (const room of this.roomsOn(nodeId)) {
-      await this.moveRoom(room, "stopped");
+    for (const room of [...this.rooms.values()]) {
+      if (room.primary === nodeId) await this.replacePrimary(room, "stopped");
+      else if (room.standby === nodeId) await this.giveStandby({ ...room, standby: null }, nodeId);
     }
   }
 
@@ -228,33 +251,40 @@ export class Coordinator {
       nodes: [...this.nodes.values()].map((node) => ({
         id: node.id,
         up: node.isUp(),
-        rooms: this.roomsOn(node.id).length,
+        rooms: this.loadOf(node.id),
       })),
-      room: room ? { name: room.name, node: room.primary, people: room.peers.length } : null,
+      room: room ? { name: room.name, node: room.primary, standby: room.standby, people: room.peers.length } : null,
     };
   }
 
   // ---- Helpers ----------------------------------------------------------------------
 
-  // The running media server with the fewest calls. When several are equal,
+  // The running media server with the least to do. When several are equal,
   // the first in the configured order wins, so placement is predictable.
-  // `except` is never chosen.
-  private pickNode(except?: string): string | null {
+  // The ones in `except` are never chosen.
+  private pickNode(except: string[]): string | null {
     let best: string | null = null;
-    let fewest = Infinity;
+    let least = Infinity;
     for (const node of this.nodes.values()) {
-      if (!node.isUp() || node.id === except) continue;
-      const load = this.roomsOn(node.id).length;
-      if (load < fewest) {
+      if (!node.isUp() || except.includes(node.id)) continue;
+      const load = this.loadOf(node.id);
+      if (load < least) {
         best = node.id;
-        fewest = load;
+        least = load;
       }
     }
     return best;
   }
 
-  private roomsOn(nodeId: string): Room[] {
-    return [...this.rooms.values()].filter((room) => room.primary === nodeId);
+  // How many rooms a media server works for. Being the spare counts as much
+  // as carrying the call: the spare receives and forwards the same audio.
+  private loadOf(nodeId: string): number {
+    return [...this.rooms.values()].filter((room) => this.nodesOf(room).includes(nodeId)).length;
+  }
+
+  // The media servers that hold a connection for every peer of the room.
+  private nodesOf(room: Room): string[] {
+    return room.standby === null ? [room.primary] : [room.primary, room.standby];
   }
 
   private roomOf(peer: string): Room | undefined {
@@ -262,15 +292,17 @@ export class Coordinator {
     return name === undefined ? undefined : this.rooms.get(name);
   }
 
-  // The peer's room, but only if that room is carried by `nodeId`.
+  // The peer's room, but only if `nodeId` works for that room.
   private roomOn(peer: string, nodeId: string): Room | undefined {
     const room = this.roomOf(peer);
-    return room?.primary === nodeId ? room : undefined;
+    return room && this.nodesOf(room).includes(nodeId) ? room : undefined;
   }
 
   private remember(room: Room): void {
-    this.rooms.set(room.name, room);
-    for (const peer of room.peers) this.roomOfPeer.set(peer, room.name);
+    // Rooms written by an earlier version have no spare.
+    const complete: Room = { ...room, warm: room.warm ?? false, standby: room.standby ?? null };
+    this.rooms.set(complete.name, complete);
+    for (const peer of complete.peers) this.roomOfPeer.set(peer, complete.name);
   }
 
   // Tells a peer that it is not in a room, and why.
@@ -278,19 +310,23 @@ export class Coordinator {
     this.deliver(peer, { type: "error", code, message }, true);
   }
 
-  // Moves a call to another media server, because the one that carried it
-  // has lost it. `what` says what happened to that one, for the people in
-  // the call.
+  // The media server that carried a room has lost it. `what` says what
+  // happened to that one, for the people in the call.
   //
-  // The new media server is told to expect the same people. It then makes
-  // each of them a fresh offer, exactly as it does for a join. Their browsers
-  // drop the dead connection and answer the new one. The people stay in the
-  // room the whole time: nobody has to press anything.
-  private async moveRoom(room: Room, what: string): Promise<void> {
+  // A room with a spare continues on the spare. Both people already have a
+  // working connection there, so the only thing to do is to say so. This is
+  // the warm path.
+  //
+  // A room without a spare is given to another media server, which is told
+  // to expect the same people. It makes each of them a fresh offer, exactly
+  // as for a join, and their browsers connect again. This is the cold path.
+  //
+  // Either way the people stay in the room: nobody has to press anything.
+  private async replacePrimary(room: Room, what: string): Promise<void> {
     const from = room.primary;
-    const to = this.pickNode(from);
-    const node = to === null ? undefined : this.nodes.get(to);
-    if (!node) {
+    const spare = room.standby !== null && this.nodes.get(room.standby)?.isUp() ? room.standby : null;
+    const to = spare ?? this.pickNode([from]);
+    if (to === null) {
       await this.endRoom(room, `Media server ${from} ${what} and no other one is running. The call has ended.`);
       return;
     }
@@ -298,20 +334,43 @@ export class Coordinator {
     // Written down first, as for a join. If it cannot be written, the call
     // ends here with a clear reason. Moving it anyway would leave a call
     // that the next coordinator finds on the wrong media server and breaks.
-    const moved: Room = { ...room, primary: to! };
+    const moved: Room = { ...room, primary: to, standby: null };
     if (!(await this.persist(moved))) {
       await this.endRoom(room, `Media server ${from} ${what} and the move could not be recorded. The call has ended.`);
       return;
     }
     this.rooms.set(room.name, moved);
-    console.log(`room=${room.name} moved from ${from} to ${to} (${from} ${what})`);
-
-    // In case the old one is running and still holds its part of the call.
-    for (const peer of moved.peers) this.nodes.get(from)?.send({ type: "leave", room: room.name, peer });
+    console.log(`room=${room.name} moved from ${from} to ${to} (${from} ${what}, ${spare ? "warm" : "cold"})`);
 
     for (const peer of moved.peers) {
-      this.deliver(peer, { type: "moved", from, node: to! });
-      node.send({ type: "join", room: room.name, peer });
+      // In case the old one is running and still holds its part of the call.
+      this.nodes.get(from)?.send({ type: "leave", room: room.name, peer });
+      this.deliver(peer, { type: "moved", from, node: to });
+      // On the cold path the new media server has to be told. On the warm
+      // path it has been holding these people all along.
+      if (spare === null) this.nodes.get(to)?.send({ type: "join", room: room.name, peer });
+    }
+
+    // The room has used up its spare. It gets a new one, if it wants one.
+    if (moved.warm) await this.giveStandby(moved, from);
+  }
+
+  // Gives a warm room that has no spare a new one, if a media server is
+  // free for it. `avoid` is one that has just failed this room.
+  private async giveStandby(room: Room, avoid?: string): Promise<void> {
+    const standby = this.pickNode(avoid === undefined ? [room.primary] : [room.primary, avoid]);
+    const next: Room = { ...room, standby };
+
+    // If this cannot be written, the room goes on without a spare. The call
+    // itself is not in danger, and the store must not be behind what runs.
+    const recorded = await this.persist(next);
+    const result: Room = recorded ? next : { ...room, standby: null };
+    this.rooms.set(room.name, result);
+    console.log(`room=${room.name} standby is now ${result.standby ?? "none"}`);
+
+    for (const peer of result.peers) {
+      this.deliver(peer, { type: "standby", node: result.standby });
+      if (result.standby !== null) this.nodes.get(result.standby)?.send({ type: "join", room: room.name, peer });
     }
   }
 
@@ -322,8 +381,8 @@ export class Coordinator {
     console.log(`room=${room.name} ended: ${message}`);
 
     for (const peer of room.peers) {
-      // In case the media server is running and still holds a part of it.
-      this.nodes.get(room.primary)?.send({ type: "leave", room: room.name, peer });
+      // In case a media server is running and still holds a part of it.
+      for (const id of this.nodesOf(room)) this.nodes.get(id)?.send({ type: "leave", room: room.name, peer });
       this.turnAway(peer, "media-lost", message);
     }
   }

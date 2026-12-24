@@ -12,12 +12,17 @@ browser  <------------------ audio as WebRTC packets over UDP ------------>  med
 
 - **Signaling** is the door for browsers. It holds their WebSockets, checks
   what they send, and passes it on. It decides nothing.
-- **The coordinator** decides who is in which room and which media server
-  carries it, and keeps that in Redis.
+- **The coordinator** decides who is in which room and which media servers
+  work for it, and keeps that in Redis.
 - **A media server** carries audio. It does what the coordinator tells it.
 
 The browser never sends a message to a media server. Only audio packets
 travel between those two.
+
+A room has a **primary** media server, which carries the call. A room can
+also have a **standby**: a second media server that holds a second,
+complete connection to every person in the room. Messages name the media
+server they are about in `node`, so a browser can keep both apart.
 
 The TypeScript types are in `signaling/src/protocol.ts` and
 `coordinator/src/protocol.ts`.
@@ -30,7 +35,7 @@ Address: `ws://localhost:8080/ws` (the web server passes it on to signaling).
 
 | Message | Meaning |
 |---|---|
-| `{"type":"join","room":"demo"}` | Put me in this room. A room name is 1 to 64 letters, digits, `-` or `_`. |
+| `{"type":"join","room":"demo","warm":true}` | Put me in this room. A room name is 1 to 64 letters, digits, `-` or `_`. `warm` asks for a standby. It may be left out, which means no. It only counts for the first person in a room. |
 | `{"type":"answer","node":"media-1","sdp":"..."}` | My SDP answer to the offer from this media server. |
 | `{"type":"candidate","node":"media-1","candidate":"candidate:...","mid":"audio"}` | One of my ICE candidates, for my connection to this media server. |
 | `{"type":"leave"}` | Take me out of the room. Closing the socket means the same. |
@@ -39,10 +44,11 @@ Address: `ws://localhost:8080/ws` (the web server passes it on to signaling).
 
 | Message | Written by | Meaning |
 |---|---|---|
-| `{"type":"joined","room":"demo","peerId":"...","node":"media-1","others":0}` | coordinator | You are in. `node` is the media server carrying the call. `others` is how many people were already there. |
-| `{"type":"offer","node":"media-1","sdp":"..."}` | coordinator | The SDP offer of that media server. Answer it. |
+| `{"type":"joined","room":"demo","peerId":"...","node":"media-1","standby":"media-2","others":0}` | coordinator | You are in. `node` is the primary. `standby` is the standby, or `null` if the room has none. `others` is how many people were already there. |
+| `{"type":"offer","node":"media-1","sdp":"..."}` | coordinator | The SDP offer of that media server. Answer it. One comes from the primary and one from the standby. An offer from a media server you are already connected to means it started over: drop the old connection to it and answer the new offer. |
 | `{"type":"candidate","node":"media-1","candidate":"candidate:...","mid":"audio"}` | coordinator | One ICE candidate of that media server. |
-| `{"type":"moved","from":"media-1","node":"media-2"}` | coordinator | The media server `from` is gone. Your call now runs on `node`. Drop the connection to `from`. An `offer` from `node` follows. You are still in the room. |
+| `{"type":"moved","from":"media-1","node":"media-2"}` | coordinator | The media server `from` is gone. `node` is the primary now. Drop the connection to `from`. If `node` was your standby, you already have a connection to it, and it is no longer your standby. Otherwise an `offer` from `node` follows. You are still in the room. |
+| `{"type":"standby","node":"media-3"}` | coordinator | Your standby is now `node`, and an `offer` from it follows. With `null`: the room has no standby at the moment. Drop the connection to any media server that is neither primary nor standby. |
 | `{"type":"peer-joined"}` | coordinator | The other person entered the room. |
 | `{"type":"peer-left"}` | coordinator | The other person left the room. |
 | `{"type":"left"}` | signaling | Your leave was done. |
@@ -64,7 +70,7 @@ Signaling connects and keeps retrying once a second.
 | Message | Meaning |
 |---|---|
 | `{"type":"hello","peers":[{"room":"demo","peer":"p1"}]}` | Sent first on every new connection: every peer signaling still has a browser for. |
-| `{"type":"join","room":"demo","peer":"p1"}` | A browser wants to enter this room. Signaling made the peer ID, a new one for every join. |
+| `{"type":"join","room":"demo","peer":"p1","warm":true}` | A browser wants to enter this room. Signaling made the peer ID, a new one for every join. `warm` is what the browser asked for. |
 | `{"type":"answer","room":"demo","peer":"p1","node":"media-1","sdp":"..."}` | The browser's SDP answer for that media server. |
 | `{"type":"candidate","room":"demo","peer":"p1","node":"media-1","candidate":"...","mid":"audio"}` | One of the browser's ICE candidates. |
 | `{"type":"leave","room":"demo","peer":"p1"}` | The browser left, or its connection ended. |
@@ -94,7 +100,7 @@ Every message except `hello`, `heartbeat` and `crash` names a `room` and a
 
 | Message | Meaning |
 |---|---|
-| `{"type":"join","room":"demo","peer":"p1"}` | Create a connection for this peer and send me its offer. |
+| `{"type":"join","room":"demo","peer":"p1"}` | Create a connection for this peer and send me its offer. A media server is not told whether it is the primary or the standby of a room. It does the same work for both. |
 | `{"type":"answer","room":"demo","peer":"p1","sdp":"..."}` | The browser's SDP answer. |
 | `{"type":"candidate","room":"demo","peer":"p1","candidate":"candidate:...","mid":"audio"}` | One of the browser's ICE candidates. |
 | `{"type":"leave","room":"demo","peer":"p1"}` | Close this peer's connection and forget it. |
@@ -115,24 +121,47 @@ Every message except `hello`, `heartbeat` and `crash` names a `room` and a
 
 - A room holds at most two peers. The coordinator refuses a third with
   `room-full`. A media server would refuse it too.
-- A new room goes to the running media server that carries the fewest rooms.
-  When several are equal, the first in the configured order is taken. The
-  second person in a room always goes to the media server of the first.
+- A new room goes to the running media server that works for the fewest
+  rooms. Being the standby of a room counts as much as carrying it. When
+  several are equal, the first in the configured order is taken. The
+  second person in a room always goes where the first is.
+- **A room is warm if its first person asked for it.** A warm room gets a
+  standby, picked by the same placement rule from the other media
+  servers. Every person in the room is joined on the primary and on the
+  standby, sends their audio to both, and receives the other person's
+  audio from both. If no second media server is running, the room has no
+  standby until one comes back.
 - A media server adds and removes peers only when told to.
 - **A media server is treated as gone in two cases.** Its control link
   closes, which is what a dead process looks like. Or nothing arrives from
   it for 1000 ms (`HEARTBEAT_TIMEOUT_MS`), which is what a frozen process
   or a cut network looks like. In the second case the coordinator closes
   the link itself.
-- **The rooms of a media server that is gone are moved.** For each room the
+- **A room whose primary is gone is moved.** If the room has a standby that
+  is running, the standby becomes the primary. The coordinator writes that
+  to Redis and tells every peer `moved`. Nothing is sent to the media
+  server: it holds everyone already. This is the warm path. Otherwise the
   coordinator picks another running media server by the placement rule,
-  writes the room with its new media server to Redis, tells every peer
-  `moved`, and sends the new media server a `join` for every peer. From
-  there it is a normal call setup: offer, answer, candidates. The old media
-  server is sent a `leave` for every peer, in case it is still alive.
-- After a move, offers and candidates from the old media server are
-  dropped by the coordinator, and so are answers and candidates meant for
-  it. A browser therefore never gets an old offer after a `moved`.
+  writes the room with its new primary to Redis, tells every peer `moved`,
+  and sends the new media server a `join` for every peer. From there it is
+  a normal call setup: offer, answer, candidates. This is the cold path.
+  Either way the old media server is sent a `leave` for every peer, in
+  case it is still alive.
+- **A warm room that has no standby is given one** as soon as a media
+  server is free for it: after its standby became the primary, after its
+  standby failed, or when a media server comes back. The coordinator writes
+  it to Redis, tells every peer `standby`, and sends the new standby a
+  `join` for every peer. If Redis cannot be written, the room goes on
+  without a standby. A failed standby never interrupts the call.
+- **A browser may switch to its standby before it is told.** The audio
+  arrives over both connections. If the primary's goes silent and the
+  standby's does not, the browser plays the standby's. That changes
+  nothing for anyone else. The room has a new primary only when the
+  coordinator says `moved`.
+- Offers and candidates from a media server that is neither primary nor
+  standby of the room are dropped by the coordinator, and so are answers
+  and candidates meant for it. A browser therefore never gets an old offer
+  after a `moved`.
 - If no other media server is running, or the move cannot be written to
   Redis, the room ends, and the people in it are told with `media-lost`.
 - Rooms on other media servers are not touched by any of this.
@@ -151,7 +180,9 @@ has, and the coordinator compares it with what it has in Redis.
 | A peer in its state that signaling does not list | The browser went away meanwhile. The peer is taken out of its room. |
 | A peer signaling lists that is not in its state | Tells that browser its call was lost (`unavailable`, final). |
 | A peer a media server lists that is not in its state | Sends that media server a `leave` for it. |
-| A room it placed on a media server that the media server does not list | The media server restarted and lost the call while the coordinator could not see it. The room is moved to another media server. |
+| A room whose primary does not list it | The media server restarted and lost the call while the coordinator could not see it. The room is moved, as above. |
+| A room whose standby does not list it | The standby restarted. It is sent the `join` messages again. The call is not touched. |
+| A warm room without a standby, and a media server that just connected | That media server becomes the standby of the room. |
 
 ## What the page may ask the coordinator
 
@@ -162,12 +193,16 @@ has, and the coordinator compares it with what it has in Redis.
 {"nodes":[{"id":"media-1","up":true,"rooms":1},{"id":"media-2","up":true,"rooms":0},{"id":"media-3","up":true,"rooms":0}],"room":null}
 ```
 
-With `?room=demo` the answer also says which media server carries that room:
-`"room":{"name":"demo","node":"media-1","people":2}`. Rooms are never
-listed. Only someone who already knows a room's name can ask about it.
+`rooms` counts the rooms a media server works for, as primary or as
+standby.
+
+With `?room=demo` the answer also says which media servers work for that
+room: `"room":{"name":"demo","node":"media-1","standby":"media-2","people":2}`.
+`standby` is `null` if there is none. Rooms are never listed. Only someone
+who already knows a room's name can ask about it.
 
 `POST /api/crash?room=demo` is passed on to the coordinator's `/crash`. It
-makes the media server that carries that room end its process, and answers
+makes the primary media server of that room end its process, and answers
 `{"node":"media-1"}`. It is how the page shows a real failure.
 
 | Answer | Meaning |
