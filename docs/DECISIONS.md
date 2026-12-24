@@ -1124,3 +1124,68 @@ was rejected, and why. Newest entries are at the bottom of each section.
   be in the page's source for everyone to read, so it would add work and
   no safety. What really bounds the damage is the small fixed numbers:
   so many connections, so many calls, so many minutes.
+
+### 2026-12-24: TLS comes from Caddy, in front, only on a public machine
+
+- **Chosen:** the public setup adds one container, Caddy, on ports 80 and
+  443. It gets a certificate from Let's Encrypt by itself and passes
+  everything on to Undrop's own web server. Its configuration is four
+  lines. On a developer's computer nothing changes: no Caddy, plain http
+  on localhost.
+- **Rejected:** certificates inside the existing nginx with certbot. A
+  tunnel service that provides https. A certificate signed by ourselves.
+- **Why:** a page served over https may only open `wss://` WebSockets, so
+  the public page cannot reach a backend without a real certificate.
+  certbot needs a renewal job and a reload hook, which is more to get
+  wrong than one container that does it by itself. A tunnel carries web
+  traffic only, and the audio needs UDP ports of its own, so the machine
+  must be reachable directly anyway. Browsers refuse a self-signed
+  certificate.
+
+### 2026-12-24: The machine's name comes from a free wildcard DNS service
+
+- **Chosen:** the instructions use a name of the form
+  `203-0-113-7.sslip.io`, which points to the address written in it and
+  needs no account.
+- **Rejected:** buying a domain. A certificate for the bare IP address.
+- **Why:** a certificate needs a name, and the project must cost nothing.
+  The risk is written in the instructions: many people share that name,
+  and Let's Encrypt limits certificates per shared name. Any other name
+  works by changing one line.
+
+### 2026-12-24: One compose file for both, with variables
+
+- **Chosen:** `docker-compose.yml` reads a few settings from the
+  environment, each with a default that is right on a developer's
+  computer (audio ports on `127.0.0.1` only, no limits). A small second
+  file, `deploy/docker-compose.public.yml`, adds Caddy and restart rules.
+  `deploy/public.env.example` holds the public settings.
+- **Rejected:** a complete second compose file for the public machine.
+- **Why:** two complete files drift apart, and the one that is not run
+  every day is the one that is wrong when it matters. This way the public
+  machine runs the same seven services the tests run.
+
+### 2026-12-24: Audio goes straight to the media servers, without TURN
+
+- **Chosen:** on a public machine the three UDP ports are opened to the
+  internet and the media servers announce the machine's public address.
+- **Rejected:** a TURN server, or audio over TCP port 443, for people
+  behind strict firewalls.
+- **Why:** every caller reaches a server with a public address, so no
+  relay is needed for the normal case. A TURN server is another service
+  to run and to protect, and it would sit in front of the media servers
+  and blur what a failure of one of them means. The cost is stated: on a
+  network that blocks UDP to unusual ports, Undrop does not connect.
+
+### 2026-12-24: The crash button stays on in public
+
+- **Chosen:** the example settings keep `ALLOW_CRASH=1`.
+- **Rejected:** switching it off for the public, or putting a password on
+  it.
+- **Why:** watching a real media server die under a real call is the
+  point of the page. The switch only reaches the media server of a room
+  whose name the caller knows, at most once every two seconds, and never
+  a media server that started less than twelve seconds ago. Other calls
+  on the crashed server are moved, which is what the project is for. Someone who keeps pressing can
+  make the demo unpleasant for others. That is accepted for a demo and
+  can be switched off with one line.

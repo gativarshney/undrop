@@ -9,6 +9,9 @@
 # reachable from other machines on the network:
 #   8080/tcp                 the page and the signaling WebSocket
 #   40001, 40002, 40003/udp  audio packets, one port per media server
+#
+# The ${...} values have defaults that are right for your own computer. A
+# machine on the internet sets them differently: see deploy/README.md.
 
 name: undrop
 
@@ -28,32 +31,32 @@ services:
       MEDIA_PORT: "40001"
       # Lets the coordinator make this server crash on request. It is how the
       # page and the tests show a real failure. Leave it out to switch it off.
-      ALLOW_CRASH: "1"
+      ALLOW_CRASH: ${ALLOW_CRASH:-1}
       # Extra addresses the media server tells browsers to try. 127.0.0.1 is
       # for a browser on this machine, which reaches the port published below.
       ADVERTISED_IPS: ${ADVERTISED_IPS:-127.0.0.1}
     ports:
-      - "127.0.0.1:40001:40001/udp"
+      - "${MEDIA_BIND:-127.0.0.1}:40001:40001/udp"
 
   media-2:
     <<: *media-server
     environment:
       NODE_ID: media-2
       MEDIA_PORT: "40002"
-      ALLOW_CRASH: "1"
+      ALLOW_CRASH: ${ALLOW_CRASH:-1}
       ADVERTISED_IPS: ${ADVERTISED_IPS:-127.0.0.1}
     ports:
-      - "127.0.0.1:40002:40002/udp"
+      - "${MEDIA_BIND:-127.0.0.1}:40002:40002/udp"
 
   media-3:
     <<: *media-server
     environment:
       NODE_ID: media-3
       MEDIA_PORT: "40003"
-      ALLOW_CRASH: "1"
+      ALLOW_CRASH: ${ALLOW_CRASH:-1}
       ADVERTISED_IPS: ${ADVERTISED_IPS:-127.0.0.1}
     ports:
-      - "127.0.0.1:40003:40003/udp"
+      - "${MEDIA_BIND:-127.0.0.1}:40003:40003/udp"
 
   # Holds the state of every running call, so it outlives the coordinator.
   # Nothing is written to disk: a restart of Redis itself starts empty.
@@ -73,10 +76,13 @@ services:
       REDIS_URL: redis://redis:6379
       MEDIA_NODES: media-1=ws://media-1:9000,media-2=ws://media-2:9000,media-3=ws://media-3:9000
       # Switches on the "crash the media server" button of the page.
-      ALLOW_CRASH: "1"
+      ALLOW_CRASH: ${ALLOW_CRASH:-1}
       # A media server that is silent this long is treated as gone. They send
       # a heartbeat every 250 ms.
       HEARTBEAT_TIMEOUT_MS: "1000"
+      # How many calls may run at once, and how long one may last. 0: no limit.
+      MAX_ROOMS: ${MAX_ROOMS:-0}
+      MAX_CALL_SECONDS: ${MAX_CALL_SECONDS:-0}
     depends_on:
       redis:
         condition: service_healthy
@@ -98,6 +104,10 @@ services:
     environment:
       PORT: "8081"
       COORDINATOR_URL: ws://coordinator:8082/signaling
+      # Which web pages may connect, and how many tabs at once. Empty and 0:
+      # no limit.
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      MAX_CLIENTS: ${MAX_CLIENTS:-0}
     depends_on:
       coordinator:
         condition: service_healthy

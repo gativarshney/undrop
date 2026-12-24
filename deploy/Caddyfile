@@ -1,0 +1,12 @@
+# The front door of a public Undrop machine. Caddy gets a certificate for
+# PUBLIC_HOST by itself and renews it, so browsers can use https and wss.
+# Everything is passed on to Undrop's own web server, which serves the page
+# and passes /ws and /api on to signaling and the coordinator.
+
+{$PUBLIC_HOST} {
+	# The page at PAGE_ORIGIN lives on another address and reads /api from
+	# here. Without this line its browser would refuse to show the answer.
+	header /api/* Access-Control-Allow-Origin {$PAGE_ORIGIN}
+
+	reverse_proxy web:8080
+}

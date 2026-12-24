@@ -35,6 +35,8 @@ compile_commands.json
 
 # Docker
 docker-compose.override.yml
+# The filled-in settings of a public machine. The example file is kept.
+deploy/public.env
 .docker/
 *.tar
 

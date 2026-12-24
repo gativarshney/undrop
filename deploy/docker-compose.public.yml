@@ -1,0 +1,41 @@
+# Additions for a machine on the internet. Used together with the main file:
+#
+#   docker compose --env-file deploy/public.env \
+#     -f docker-compose.yml -f deploy/docker-compose.public.yml up -d
+#
+# What changes compared with your own computer:
+#   - Caddy listens on 80 and 443 and adds TLS in front of the web server.
+#   - The audio ports 40001 to 40003/udp are open to everyone (MEDIA_BIND).
+#   - The limits in deploy/public.env apply.
+#   - Every part is started again after a crash or a reboot.
+# The steps are in deploy/README.md.
+
+services:
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?set PUBLIC_HOST in deploy/public.env}
+      PAGE_ORIGIN: ${PAGE_ORIGIN:?set PAGE_ORIGIN in deploy/public.env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # The certificate is kept here, so a restart does not ask for a new one.
+      - caddy-data:/data
+    depends_on:
+      web:
+        condition: service_healthy
+
+  redis:
+    restart: unless-stopped
+  coordinator:
+    restart: unless-stopped
+  signaling:
+    restart: unless-stopped
+  web:
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
